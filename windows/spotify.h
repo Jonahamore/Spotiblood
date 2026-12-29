@@ -90,7 +90,7 @@ struct Response {
 #include "transport.h"
 Response request(W host, W path, W method = L"GET", S body = {}, S token = {}, bool form = false) {
     static HINTERNET session =
-        WinHttpOpen(L"Spotiblood-Windows/0.2", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+        WinHttpOpen(L"Spotiblood-Windows/0.3", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
     Internet c{WinHttpConnect(session, host.c_str(), 443, 0)};
     Internet r{WinHttpOpenRequest(c.h, method.c_str(), path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                   WINHTTP_DEFAULT_ACCEPT_TYPES,
@@ -195,7 +195,8 @@ List parseList(const J &arr) {
     return list;
 }
 constexpr auto redirect = "http://127.0.0.1:43821/callback";
-const S scopes = "user-read-private user-library-read user-library-modify user-read-recently-played "
+const S scopes = "streaming user-read-email user-read-private user-library-read user-library-modify "
+                 "user-read-recently-played "
                  "user-follow-read playlist-read-private playlist-read-collaborative playlist-modify-private "
                  "playlist-modify-public user-read-playback-state user-modify-playback-state";
 struct Socket {
@@ -288,21 +289,30 @@ S spotifyResource(W raw) {
 struct Spotify {
     function<J(S, W, J)> fixture;
     S client, token, renew;
+    bool canStream = false;
     ULONGLONG expires = 0, retry = 0;
-    void exchange(S fields) {
+    void exchange(S fields, bool persist = true) {
         auto r = request(L"accounts.spotify.com", L"/api/token", L"POST",
                          "client_id=" + encode(client) + "&" + fields, "", true);
         if (r.status != 200)
             throw W(L"Spotify отклонил вход. Проверь Client ID и Redirect URI · ") + to_wstring(r.status);
         J j = J::parse(r.data);
+        if (j.contains("scope"))
+            canStream = (" " + str(j, "scope") + " ").find(" streaming ") != S::npos;
+        else if (fields.starts_with("grant_type=authorization_code"))
+            canStream = true;
         token = str(j, "access_token");
         if (str(j, "refresh_token").size())
             renew = str(j, "refresh_token");
         if (token.empty() || renew.empty())
             throw W(L"Не получен токен Spotify");
         expires = GetTickCount64() + max(1, num(j, "expires_in") - 60) * 1000ULL;
+        if (persist)
+            saveSession();
+    }
+    void saveSession() {
         try {
-            writeFile(root / L"session.bin", protect(J::array({client, renew}).dump(), true));
+            writeFile(root / L"session.bin", protect(J::array({client, renew, canStream}).dump(), true));
         } catch (...) {
             DeleteFileW((root / L"session.bin").c_str());
             complain(L"Windows не сохранила вход. Он действует до закрытия приложения.");
@@ -312,6 +322,7 @@ struct Spotify {
         J a = J::parse(protect(readFile(root / L"session.bin"), false));
         client = a.at(0);
         renew = a.at(1);
+        canStream = a.size() > 2 && a.at(2).get<bool>();
     }
     J api(S path, W method = L"GET", J payload = {}) {
         if (testing && fixture)

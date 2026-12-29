@@ -42,6 +42,12 @@ void snapshots() {
     preferPC = false;
     snapshot(L"eq", Equalizer, 1050, 680, 1.25f);
     snapshot(L"login", Login, 960, 680);
+    clientId = W(32, L'0');
+    useSDK = true;
+    waiting = true;
+    snapshot(L"signin", Login, 960, 680);
+    clientId.clear();
+    useSDK = waiting = false;
     for (int i = 0; i < 10000; i++)
         files.push_back({L"file" + to_wstring(i), L"Тестовая запись " + to_wstring(i + 1), L"Проверка аудио",
                          L"Папка", L"", 180400});
@@ -223,6 +229,27 @@ int tests(W args) {
     return failures;
 }
 
+int testBrowser() {
+    ofstream out(root / L"browser.txt");
+    launchBrowser(0, true);
+    out << "Isolated browser launched" << endl;
+    auto end = GetTickCount64() + 25000;
+    while (!sdkDiagnostic && GetTickCount64() < end) {
+        MSG m;
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        if (!engine)
+            break;
+        Sleep(18);
+    }
+    out << "SDK and EME " << sdkDiagnostic << endl;
+    out << "Status " << utf(note) << endl;
+    stopBrowser();
+    DestroyWindow(wnd);
+    return sdkDiagnostic == 1 ? 0 : 1;
+}
 int smoke() {
     ofstream out(root / L"smoke.txt");
     int failures = 0;
@@ -295,7 +322,7 @@ int smoke() {
     GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&stats, sizeof stats);
     out << "Working set after playback MiB " << stats.WorkingSetSize / 1048576. << endl;
     // Exercise the same request dispatcher and UI handlers without a real account.
-    atomic<bool> played = false;
+    atomic<bool> played = false, sdkPlayed = false;
     spotify.fixture = [&](S path, W verb, J data) -> J {
         if (path.starts_with("search?"))
             return J::parse(
@@ -306,6 +333,11 @@ int smoke() {
         if (path == "me/player/devices")
             return J::parse(
                 R"({"devices":[{"name":"Spotiblood","id":"test","type":"Computer","is_active":true}]})");
+        if (path == "me/player/play?device_id=sdk-device" && verb == L"PUT" &&
+            data.at("uris").at(0) == "spotify:track:1") {
+            sdkPlayed = true;
+            return {};
+        }
         if (path == "me/player/play?device_id=test" && verb == L"PUT" &&
             data.at("uris").at(0) == "spotify:track:1") {
             played = true;
@@ -333,6 +365,22 @@ int smoke() {
     preferPC = false;
     restore();
     test(preferPC, "restore PC preference");
+    selectOutput(false);
+    useSDK = streamPermission = true;
+    engine = make_shared<SDKSession>();
+    playRows(rows, 0);
+    test(sdkWaiting && !running && !sdkPlayed, "Web playback waits for SDK readiness");
+    sdkEvent("ready/invalid/");
+    test(sdkWaiting && sdkDevice.empty(), "invalid SDK device ignored");
+    sdkEvent("ready/sdk-device");
+    test(wait(3000, [&] { return sdkPlayed.load(); }) && !sdkWaiting && running && chosen == L"sdk-device",
+         "selected song routed to Web Playback device");
+    sdkEvent("state/1/0/1400/3000");
+    test(!running && positionMs == 1400, "Web Playback paused position");
+    poll();
+    test(wait(3000, [] { return !fetching; }) && chosen == L"sdk-device" && current.id == L"spotify:track:1",
+         "ignore phone while browser is selected");
+    shutdownSDK();
     DestroyWindow(wnd);
     return failures;
 }

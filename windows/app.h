@@ -46,6 +46,15 @@ Place page;
 vector<Place> history, future;
 float scroll = 0, sideScroll = 0, endScroll = 0, sideEnd = 0;
 W query, profile, device, chosen, clientId;
+bool useSDK = true, streamPermission = false, advancedAudio = false, configureId = false;
+bool hasClient() {
+    return clientId.size() == 32 &&
+           all_of(clientId.begin(), clientId.end(), [](wchar_t c) { return iswxdigit(c); });
+}
+bool simpleLogin() {
+    return hasClient() && !configureId;
+}
+void signIn();
 bool online = false, waiting = false, remote = false, running = false, fetching = false, loading = false,
      scanning = false, autoSolo = false;
 int rVolume = 60, rRepeat = 0, lastVol = 65, seq = 0, account = 0, mode = 0;
@@ -74,6 +83,7 @@ void save() {
               {"preset", preset},
               {"client", utf(clientId)},
               {"solo", utf(soloPath)},
+              {"sdk", useSDK},
               {"pc", preferPC},
               {"auto", autoSolo}};
     writeFile(root / L"state.json", data.dump(-1, ' ', false, J::error_handler_t::replace));
@@ -96,7 +106,10 @@ void restore() {
         clientId = field(j, "client");
         soloPath = field(j, "solo");
         autoSolo = j.value("auto", false);
-        preferPC = j.value("pc", autoSolo);
+        useSDK = j.value("sdk", !testing);
+        preferPC = !useSDK && j.value("pc", autoSolo);
+        if (useSDK)
+            autoSolo = false;
     } catch (...) {
         tell(L"Часть настроек не удалось прочитать");
     }
@@ -202,6 +215,8 @@ void pick(bool folder = true, bool solo = false) {
             tell(L"У файла нет проверенной подписи Spotify AB");
             return;
         }
+        stopBrowser();
+        useSDK = false;
         stopSolo();
         soloPath = paths[0];
         preferPC = true;
@@ -242,7 +257,12 @@ void call(S path, W verb = L"GET", J body = {}, Callback done = {}, function<voi
     });
 }
 #include "routing.h"
+#include "sdk-routing.h"
 void poll() {
+    if (useSDK && (!engine || sdkDevice.empty() || sdkWaiting)) {
+        nextPoll = GetTickCount64() + 2000;
+        return;
+    }
     if (preferPC && soloState != SoloState::Ready) {
         nextPoll = GetTickCount64() + 2000;
         return;
@@ -259,6 +279,10 @@ void poll() {
             if (serial != playSerial)
                 return;
             auto &d = get(j, "device");
+            if (useSDK && (!engine || field(d, "id") != sdkDevice)) {
+                nextPoll = GetTickCount64() + 16000;
+                return;
+            }
             if (preferPC && (str(d, "name") != "Spotiblood" || (!chosen.empty() && field(d, "id") != chosen))) {
                 if (remote)
                     running = false;
@@ -269,7 +293,8 @@ void poll() {
             device = field(d, "name");
             if (!field(d, "id").empty())
                 chosen = field(d, "id");
-            rVolume = clamp(num(d, "volume_percent"), 0, 100);
+            if (!useSDK)
+                rVolume = clamp(num(d, "volume_percent"), 0, 100);
             bool playing = j.is_object() && j.value("is_playing", false);
             if ((remote || current.id.empty()) && get(j, "item").is_object()) {
                 remote = true;
@@ -292,6 +317,10 @@ void poll() {
         });
 }
 void command(S action, W verb, J body) {
+    if (useSDK) {
+        sdkCommand(action, verb, move(body));
+        return;
+    }
     if (preferPC) {
         pcCommand(action, move(body));
         return;
@@ -325,6 +354,13 @@ void connected() {
             profile = field(j, "display_name");
         refresh();
     });
+    if (useSDK) {
+        if (!streamPermission) {
+            sdkWaiting = false;
+            tell(L"Для звука нажми «Войти для звука» и подтверди доступ.");
+        } else if (sdkWaiting)
+            startSDK();
+    }
     if (showSetup) {
         showSetup = false;
         go({Settings});
@@ -341,6 +377,8 @@ void connected() {
 void signIn() {
     if (waiting) {
         ++authId;
+        sdkWaiting = false;
+        sdkPending = {};
         waiting = false;
         refresh();
         return;
@@ -360,22 +398,27 @@ void signIn() {
             auto key = nonce(), code = waitCode(client, key, id);
             if (id != authId)
                 return;
-            spotify = {};
-            spotify.client = client;
-            spotify.exchange("grant_type=authorization_code&code=" + encode(code) +
-                             "&code_verifier=" + encode(key) + "&redirect_uri=" + encode(redirect));
-            if (id != authId) {
-                DeleteFileW((root / L"session.bin").c_str());
+            Spotify replacement;
+            replacement.client = client;
+            replacement.exchange("grant_type=authorization_code&code=" + encode(code) +
+                                     "&code_verifier=" + encode(key) + "&redirect_uri=" + encode(redirect),
+                                 false);
+            if (id != authId)
                 return;
-            }
-            post([id] {
-                if (id == authId)
+            spotify = move(replacement);
+            spotify.saveSession();
+            post([id, allowed = spotify.canStream] {
+                if (id == authId) {
+                    configureId = false;
+                    streamPermission = allowed;
                     connected();
+                }
             });
         } catch (...) {
             post([id] {
                 if (id == authId) {
                     waiting = false;
+                    sdkWaiting = false;
                     refresh();
                 }
             });
@@ -388,7 +431,11 @@ void logout() {
     if (soloProcess)
         stopSolo();
     autoSolo = false;
-    selectOutput(preferPC);
+    selectOutput(false);
+    useSDK = true;
+    streamPermission = false;
+    advancedAudio = false;
+    configureId = false;
     save();
     ++account;
     ++authId;
@@ -591,7 +638,10 @@ void go(Place p, bool record) {
     page = p;
     scroll = 0;
     query = p.query;
-    setupInput(p.page == Login ? clientId : query, p.page == Search || p.page == Login);
+    if (p.page == Login)
+        configureId = !hasClient();
+    setupInput(p.page == Login ? (simpleLogin() ? L"" : clientId) : query,
+               p.page == Search || (p.page == Login && !simpleLogin()));
     loadView();
 }
 void travel(bool forward) {
@@ -608,6 +658,8 @@ bool playing() {
 }
 void startLocal() {
     hasDelayedPlay = false;
+    sdkWaiting = false;
+    sdkPending = {};
     if (remote && running)
         command("pause");
     remote = running = false;
@@ -693,7 +745,7 @@ void playRows(const List &v, int i) {
         return;
     }
     if (!online) {
-        go({Login});
+        loginClick();
         return;
     }
     if (preferPC && !soloProcess) {
@@ -726,6 +778,13 @@ void playRows(const List &v, int i) {
     refresh();
 }
 void toggle() {
+    if (useSDK && sdkWaiting) {
+        sdkWaiting = false;
+        sdkPending = {};
+        running = false;
+        tell(L"Запуск трека отменён");
+        return;
+    }
     if (current.id.empty()) {
         if (!rows.empty() && rows[0].song() && rows[0].id != L"list")
             playRows(rows, 0);

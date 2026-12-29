@@ -1,6 +1,7 @@
 #include "base.h"
 #include "sound.h"
 #include "spotify.h"
+#include "webplayer.h"
 #include "app.h"
 #include "draw.h"
 #include "actions.h"
@@ -21,7 +22,7 @@ void setupInput(W value, bool focus) {
     searchDue = 0;
     SetWindowTextW(edit, value.c_str());
     layout();
-    ShowWindow(edit, focus || !value.empty() || page.page == Login ? SW_SHOW : SW_HIDE);
+    ShowWindow(edit, focus || !value.empty() || (page.page == Login && !simpleLogin()) ? SW_SHOW : SW_HIDE);
     SetFocus(focus ? edit : wnd);
     if (focus)
         SendMessageW(edit, EM_SETSEL, 0, -1);
@@ -223,6 +224,7 @@ void tick() {
             refresh();
     }
     soloTick(now);
+    sdkTick(now);
     if (remote && running) {
         int ms = positionMs + (int)(now - lastTick);
         lastTick = now;
@@ -487,6 +489,7 @@ LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_DESTROY:
         ++generation;
         updateTransport(h, L"", L"", L"", false);
+        stopBrowser();
         stopSolo();
         PostQuitMessage(0);
         return 0;
@@ -511,9 +514,10 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 int run(HINSTANCE inst, W args) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     check(RoInitialize(RO_INIT_SINGLETHREADED));
-    testing = args == L"--test-solo" || args == L"--test" || args == L"--bench" || args == L"--smoke" ||
-              args == L"--snap" || args == L"--check-network";
+    testing = args == L"--test-browser" || args == L"--test-solo" || args == L"--test" || args == L"--bench" ||
+              args == L"--smoke" || args == L"--snap" || args == L"--check-network";
     if (testing) {
+        useSDK = false;
         root = fs::current_path() / L"test-output";
     } else {
         PWSTR dest = nullptr;
@@ -569,6 +573,8 @@ int run(HINSTANCE inst, W args) {
     if (!IsWindowVisible(h))
         ShowWindow(h, SW_SHOWNOACTIVATE);
     UpdateWindow(h);
+    if (args == L"--test-browser")
+        return testBrowser();
     if (args == L"--bench")
         return benchmark();
     if (args == L"--smoke")
@@ -577,9 +583,16 @@ int run(HINSTANCE inst, W args) {
     discoverSolo();
     if (fs::exists(root / L"session.bin"))
         web.push([] {
-            spotify.restore();
-            spotify.exchange("grant_type=refresh_token&refresh_token=" + encode(spotify.renew));
-            post(connected);
+            try {
+                spotify.restore();
+                spotify.exchange("grant_type=refresh_token&refresh_token=" + encode(spotify.renew));
+                post([allowed = spotify.canStream] {
+                    streamPermission = allowed;
+                    connected();
+                });
+            } catch (...) {
+                post([] { tell(L"Нажми «Войти», чтобы обновить доступ Spotify."); });
+            }
         });
     disk.push([] {
         auto j = loadJson(root / L"library.json");

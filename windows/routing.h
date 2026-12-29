@@ -1,12 +1,15 @@
 #pragma once
-// PC playback is opt-in and stays pinned. Never fall back to the last active
+// Soloist playback is opt-in and stays pinned. Never fall back to the last active
 // Connect device if the local engine is missing, unpaired or still starting.
 Worker &soloWorker = *new Worker;
 J delayedPlay;
 bool hasDelayedPlay = false;
 atomic<unsigned> playSerial = 0;
 void command(S action, W verb = L"PUT", J body = {});
+void shutdownSDK();
 void selectOutput(bool pc) {
+    shutdownSDK();
+    useSDK = false;
     preferPC = pc;
     chosen.clear();
     device.clear();
@@ -28,6 +31,12 @@ void runOnPC(bool setup) {
     save();
 }
 void discoverSolo() {
+    if (useSDK) {
+        preferPC = false;
+        autoSolo = false;
+        showSetup = false;
+        return;
+    }
     auto installed = root / L"Soloist" / L"soloist.exe";
     if (soloPath.empty() && fs::is_regular_file(installed)) {
         soloPath = installed.wstring();

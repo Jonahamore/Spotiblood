@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>Spotiblood · Звук на ПК</title>
+<style>
+:root {color-scheme:dark;font:15px "Segoe UI",sans-serif;background:#120b0e;color:#fff}
+body {margin:0;display:grid;place-items:center;min-height:100vh}
+main {padding:24px;max-width:365px;text-align:center}
+svg {width:50px;display:block;margin:auto}
+h1 {margin:8px 0;font-size:25px}
+p {color:#e6cdd2;margin:12px auto;line-height:1.45}
+button {border:none;background:#e21735;color:white;border-radius:24px;font:bold 15px "Segoe UI";padding:12px 25px;cursor:pointer}
+</style>
+</head>
+<body><main>
+<svg viewBox="0 0 48 48"><path fill="#ed1438" d="M24 1Q5 22 5 29a19 19 0 0 0 38 0Q43 22 24 1"/><path stroke="white" stroke-width="3.4" stroke-linecap="round" d="M14 26v5m5-10v15m5-19v23m5-19v15m5-10v5"/></svg>
+<h1>Spotiblood</h1><p id="msg">Подключаю звук на этом компьютере…</p>
+<button id="start" hidden>Включить звук</button>
+</main>
+<script>
+'use strict';
+const bootstrap=location.hash.slice(1);
+history.replaceState(null,'','/');
+const statusText=document.getElementById('msg'),start=document.getElementById('start');
+let player, session='',lastVolume=-1, first=true, active=false, timer;
+async function send(path){
+ const r=await fetch('/'+path,{method:'POST',headers:{'X-Spotiblood':session||bootstrap},cache:'no-store',credentials:'omit',redirect:'error'});
+ if(!r.ok)throw Error('Local player disconnected');
+ return r.text();
+}
+function report(event){send(event).catch(()=>{});}
+function fail(event,txt){statusText.textContent=txt;report(event);}
+function volume(n){if(n!==lastVolume&&n>=0&&n<=100){lastVolume=n;player.setVolume(n/100).catch(()=>{lastVolume=-1})}}
+async function sync(){
+ try{const value=await send('sync');if(value==='end'){player.disconnect();window.close();return}
+ if(active)volume(Number(value));
+ }catch{player.disconnect();window.close();return}
+ timer=setTimeout(sync,900);
+}
+async function init(){
+ const init=JSON.parse(await send('init'));session=init.session;
+ if(init.diagnostic){
+  try{
+   await navigator.requestMediaKeySystemAccess('com.widevine.alpha',[{initDataTypes:['cenc'],audioCapabilities:[{contentType:'audio/mp4; codecs="mp4a.40.2"'}]}]);
+   if(typeof Spotify.Player!=='function') throw Error();
+   // Exercise SDK startup until the first token request. Never use an account in this check.
+   player=new Spotify.Player({name:'Spotiblood Test',volume:0,getOAuthToken:()=>report('diagnostic-ok')});
+   player.addListener('initialization_error',()=>report('diagnostic-error'));
+   player.addListener('authentication_error',()=>report('diagnostic-error'));
+   player.connect().catch(()=>report('diagnostic-error'));
+  }catch{await send('diagnostic-error')}
+  return;
+ }
+ lastVolume=init.volume;
+ player=new Spotify.Player({name:'Spotiblood',volume:init.volume/100,enableMediaSession:false,
+  getOAuthToken:async cb=>{
+   try{const token=await send('token');if(!token)throw Error();cb(token)}
+   catch{fail('auth','Нужно снова войти в Spotify.')}
+  }
+ });
+ player.addListener('ready',({device_id})=>{
+  active=true;statusText.textContent='Звук подключён. Вернись в Spotiblood.';
+  report('ready/'+encodeURIComponent(device_id));
+ });
+ player.addListener('not_ready',()=>{active=false;report('offline')});
+ player.addListener('initialization_error',()=>fail('drm','Проверь поддержку защищённого контента в Chrome.'));
+ player.addListener('authentication_error',()=>fail('auth','Подтверди доступ к воспроизведению в Spotify.'));
+ player.addListener('account_error',()=>fail('premium','Для прослушивания нужен Spotify Premium.'));
+ player.addListener('playback_error',()=>fail('playback','Не удалось воспроизвести трек.'));
+ player.addListener('autoplay_failed',()=>{
+  start.hidden=false;statusText.textContent='Разреши браузеру воспроизводить музыку на этом ПК.';report('gesture');
+ });
+ start.onclick=async()=>{
+  try{await player.activateElement();await player.resume();start.hidden=true;report('activated')}
+  catch{report('gesture')}
+ };
+ player.addListener('player_state_changed',s=>{
+  if(!s||!s.track_window||!s.track_window.current_track)return;
+  const id=s.track_window.current_track.id;if(!id)return;
+  report('state/'+encodeURIComponent(id)+'/'+(s.paused?'0':'1')+'/'+Math.floor(s.position)+'/'+Math.floor(s.duration));
+ });
+ window.addEventListener('pagehide',()=>{clearTimeout(timer);player.disconnect()});
+ sync();
+ const ok=await player.connect();if(!ok&&!active)report('offline');
+}
+window.onSpotifyWebPlaybackSDKReady=()=>init().catch(()=>report('offline'));
+const sdk=document.createElement('script');sdk.src='https://sdk.scdn.co/spotify-player.js';
+sdk.onerror=()=>fail('script','Не удалось загрузить модуль Spotify.');
+document.head.appendChild(sdk);
+</script>
+</body></html>

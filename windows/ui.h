@@ -65,7 +65,13 @@ void header() {
         text(L"/", {b.x + b.w - 33, 20, 20, 22}, 13, sub, 500, 1);
     }
     button(
-        {Wd - 304, 15, 113, 35}, online ? profile : L"Войти", [] { go({online ? Settings : Login}); },
+        {Wd - 304, 15, 113, 35}, online ? profile : L"Войти",
+        [] {
+            if (online)
+                go({Settings});
+            else
+                loginClick();
+        },
         online ? grey : paper, online ? paper : black);
     tool(Wd - 162, 32, 0xe713, [] { go({Settings}); }, L"Настройки", sub, 19);
     for (int n = 0; n < 3; n++) {
@@ -151,7 +157,8 @@ void sidebar() {
     if (d.hot())
         box(d, grey, 6);
     icon(0xe772, 42, bottom - 27, 18, remote ? accent : sub);
-    text(preferPC ? (soloState == SoloState::Ready ? L"Spotiblood · этот ПК" : L"Подключить звук")
+    text(useSDK     ? L"Этот компьютер"
+         : preferPC ? (soloState == SoloState::Ready ? L"Spotiblood · этот ПК" : L"Подключить звук")
          : remote && device.size() ? device
                                    : L"Устройства",
          {65, bottom - 49, side - 105, 44}, 13, remote ? accent : sub, 600);
@@ -242,8 +249,10 @@ float home(float y) {
     float bw = compactUI ? 154.f : 182.f;
     if (!online)
         button(
-            {x, s + 48, bw, 42}, compactUI ? L"Войти в Spotify" : L"Подключить Spotify", [] { go({Login}); },
+            {x, s + 48, bw, 42}, compactUI ? L"Войти в Spotify" : L"Подключить Spotify", [] { loginClick(); },
             accent, black);
+    else if (useSDK && !streamPermission)
+        button({x, s + 48, bw, 42}, L"Войти для звука", loginClick, accent, black);
     else
         button({x, s + 48, bw, 42}, L"Любимые треки", [] { go({Liked}); }, accent, black);
     button(
@@ -312,6 +321,28 @@ float heading(float y, W title, W desc = L"") {
 }
 float settings(float y) {
     if (page.page == Login) {
+        if (simpleLogin()) {
+            y = heading(y, L"Вход в Spotify", L"Музыка будет играть прямо здесь. Понадобится Spotify Premium.");
+            float size = min(C * .32f, 232.f);
+            show(art(2), {L, y, size, size}, 8);
+            float x = L + size + 25;
+            float space = R - x;
+            text(waiting ? L"Заверши вход в браузере" : L"Всё готово для входа", {x, y, space, 44},
+                 C > 730 ? 23.f : 19.f, paper, 800);
+            text(L"Подтверди доступ к воспроизведению.", {x, y + 50, space, 25}, 14, sub);
+            text(L"Телефон и ключ Soloist не нужны.", {x, y + 76, space, 25}, 14, sub);
+            button({x, y + 124, 212, 43}, waiting ? L"Отменить вход" : L"Войти через Spotify", signIn, accent,
+                   black);
+            Box more{L, y + size + 27, 210, 34};
+            text(L"Настройки подключения", more, 14, more.hot() ? paper : sub, 600);
+            hit(more, [] {
+                if (!waiting) {
+                    configureId = true;
+                    setupInput(clientId, true);
+                }
+            });
+            return y + size + 88;
+        }
         y = heading(y, L"Подключить Spotify",
                     L"Для личного доступа нужен Spotify Premium. Вход пройдёт в браузере.");
         button(
@@ -335,9 +366,9 @@ float settings(float y) {
         text(L"Client Secret и пароль здесь не нужны.", {L, top + 329, C, 24}, 13, sub);
         button({L, top + 370, 203, 43}, waiting ? L"Отменить вход" : L"Войти через Spotify", signIn, accent,
                black);
-        button({L + 217, top + 370, 192, 43}, L"Настроить Soloist", [] { go({Settings}); });
-        text(L"Звук идёт через Spotify Connect. Для вывода на ПК можно использовать Soloist.",
-             {L, top + 430, C, 28}, 14, sub);
+        button({L + 217, top + 370, 192, 43}, L"Настройки звука", [] { go({Settings}); });
+        text(L"После входа звук будет воспроизводиться на этом ПК через браузер.", {L, top + 430, C, 28}, 14,
+             sub);
         return top + 468;
     }
     if (page.page == Devices) {
@@ -349,14 +380,14 @@ float settings(float y) {
                 if (online)
                     loadView();
                 else
-                    go({Login});
+                    loginClick();
             },
             accent, black);
-        button({L + 188, y, 185, 38}, L"Настроить Soloist", [] { go({Settings}); });
+        button({L + 188, y, 185, 38}, L"Настройки звука", [] { go({Settings}); });
         y += 62;
         if (devices.empty())
             text(loading           ? L"Поиск устройств…"
-                 : problem.empty() ? L"Подключи Soloist в настройках для вывода на этом ПК."
+                 : problem.empty() ? L"Нажми на трек, чтобы начать воспроизведение на этом ПК."
                                    : problem,
                  {L, y, C, 40}, 16, sub);
         for (auto &t : devices) {
@@ -367,6 +398,10 @@ float settings(float y) {
             text(t.by, {L + 60, y + 32, C - 175, 22}, 13, sub);
             text(t.album, {R - 127, y, 110, 65}, 14, accent, 700, 2);
             hit(b, [t] {
+                if (useSDK && !sdkDevice.empty() && t.id == sdkDevice) {
+                    tell(L"Звук уже настроен на этот ПК");
+                    return;
+                }
                 if (t.name == L"Spotiblood" && soloProcess && soloState == SoloState::Ready) {
                     selectOutput(true);
                     chosen = t.id;
@@ -402,95 +437,135 @@ float settings(float y) {
             if (online)
                 logout();
             else
-                go({Login});
+                loginClick();
         },
         online ? grey : accent, online ? paper : black);
     button({L + 201, y, 167, 38}, L"Устройства", [] { go({Devices}); });
     y += 68;
     text(L"Звук на этом ПК", {L, y, C, 35}, 24, paper, 800);
-    y += 42;
-    text(L"Spotify Soloist воспроизводит треки без открытого Spotify. Нужен Premium.", {L, y, C, 25}, 14, sub);
+    y += 45;
+    text(L"Spotify Web Playback   ·   Без ключа Soloist и привязки телефона", {L, y, C, 28}, 15, paper, 600);
     y += 37;
-    bool ready = soloState == SoloState::Ready;
-    Box info{L, y, C, 64};
-    box(info, 0x261a1d, 8);
-    icon(0xe772, L + 27, y + 32, 21, accent);
-    text(soloStatus, {L + 53, y, C - 65, 64}, C < 720 ? 13.f : 14.f, paper, 600);
-    y += 81;
-    if (soloPath.empty()) {
-        button(
-            {L, y, 204, 39}, L"Скачать Soloist",
-            [] {
-                browse(L"https://developer.spotify.com/personal/documentation/soloist/reference/"
-                       L"downloads-and-updates");
-            },
-            accent, black);
-        button({L + 217, y, 204, 39}, L"Выбрать soloist.exe", [] { pick(false, true); });
-        y += 57;
-        text(L"Распакуй архив Windows x86_64 и укажи путь к soloist.exe.", {L, y, C, 27}, 14, sub);
-        y += 45;
-    } else {
-        if (!ready) {
+    text(!online             ? L"Войди в Spotify. Для воспроизведения нужен Premium."
+         : !useSDK           ? L"Сейчас выбран другой способ воспроизведения."
+         : !streamPermission ? L"Разреши Spotiblood проигрывать музыку через твой аккаунт."
+                             : sdkStatus,
+         {L, y, C, 28}, 14, sub);
+    y += 46;
+    button(
+        {L, y, 214, 39},
+        !online || !streamPermission ? L"Войти через Spotify"
+        : !useSDK                    ? L"Слушать на этом ПК"
+        : engine                     ? L"Остановить модуль"
+                                     : L"Подключить звук",
+        [] {
+            if (!useSDK)
+                useBrowser();
+            if (!online || !streamPermission)
+                loginClick();
+            else if (engine) {
+                shutdownSDK();
+                if (remote)
+                    running = false;
+                refresh();
+            } else
+                startSDK();
+        },
+        accent, black);
+    button({L + 226, y, 228, 39}, advancedAudio ? L"Скрыть настройки Soloist" : L"Дополнительно · Soloist", [] {
+        advancedAudio = !advancedAudio;
+        refresh();
+    });
+    y += 59;
+    text(L"Chrome или Edge запускается в отдельном профиле только для звука.", {L, y, C, 25}, 14, sub);
+    y += 55;
+    if (advancedAudio) {
+        text(L"Spotify Soloist", {L, y, C, 35}, 24, paper, 800);
+        y += 42;
+        text(L"Spotify Soloist воспроизводит треки без открытого Spotify. Нужен Premium.", {L, y, C, 25}, 14,
+             sub);
+        y += 37;
+        bool ready = soloState == SoloState::Ready;
+        Box info{L, y, C, 64};
+        box(info, 0x261a1d, 8);
+        icon(0xe772, L + 27, y + 32, 21, accent);
+        text(soloStatus, {L + 53, y, C - 65, 64}, C < 720 ? 13.f : 14.f, paper, 600);
+        y += 81;
+        if (soloPath.empty()) {
             button(
-                {L, y, 178, 39}, L"1. Получить ключ",
-                [] { browse(L"https://developer.spotify.com/dashboard/soloist"); }, accent, black);
-            button({L + 190, y, 168, 39}, L"2. Ввести ключ", [] { runOnPC(true); });
-            button({L + 370, y, 202, 39}, soloProcess ? L"Остановить" : L"Ключ уже сохранён", [] {
-                if (soloProcess) {
+                {L, y, 204, 39}, L"Скачать Soloist",
+                [] {
+                    browse(L"https://developer.spotify.com/personal/documentation/soloist/reference/"
+                           L"downloads-and-updates");
+                },
+                accent, black);
+            button({L + 217, y, 204, 39}, L"Выбрать soloist.exe", [] { pick(false, true); });
+            y += 57;
+            text(L"Распакуй архив Windows x86_64 и укажи путь к soloist.exe.", {L, y, C, 27}, 14, sub);
+            y += 45;
+        } else {
+            if (!ready) {
+                button(
+                    {L, y, 178, 39}, L"1. Получить ключ",
+                    [] { browse(L"https://developer.spotify.com/dashboard/soloist"); }, accent, black);
+                button({L + 190, y, 168, 39}, L"2. Ввести ключ", [] { runOnPC(true); });
+                button({L + 370, y, 202, 39}, soloProcess ? L"Остановить" : L"Ключ уже сохранён", [] {
+                    if (soloProcess) {
+                        stopSolo();
+                        selectOutput(true);
+                        autoSolo = false;
+                        save();
+                    } else
+                        runOnPC(false);
+                });
+                y += 54;
+                text(L"При первой настройке открой Spotify на телефоне в той же сети.", {L, y, C, 23}, 14, sub);
+                y += 25;
+                text(L"В устройствах выбери Spotiblood. Дальше плеер запустится сам.", {L, y, C, 23}, 14, sub);
+                y += 39;
+            } else {
+                button(
+                    {L, y, 197, 39}, preferPC ? L"К музыке" : L"Слушать на ПК",
+                    [] {
+                        if (!preferPC) {
+                            selectOutput(true);
+                            save();
+                        }
+                        go({Home});
+                    },
+                    accent, black);
+                button({L + 211, y, 183, 39}, L"Остановить плеер", [] {
                     stopSolo();
                     selectOutput(true);
                     autoSolo = false;
                     save();
-                } else
-                    runOnPC(false);
-            });
-            y += 54;
-            text(L"При первой настройке открой Spotify на телефоне в той же сети.", {L, y, C, 23}, 14, sub);
-            y += 25;
-            text(L"В устройствах выбери Spotiblood. Дальше плеер запустится сам.", {L, y, C, 23}, 14, sub);
-            y += 39;
-        } else {
+                });
+                y += 54;
+            }
             button(
-                {L, y, 197, 39}, preferPC ? L"К музыке" : L"Слушать на ПК",
+                {L, y, 192, 34}, preferPC ? L"Другие устройства" : L"Выбрать этот ПК",
                 [] {
-                    if (!preferPC) {
+                    if (preferPC) {
+                        selectOutput(false);
+                        save();
+                        go({Devices});
+                    } else if (soloState == SoloState::Ready) {
                         selectOutput(true);
                         save();
-                    }
-                    go({Home});
+                    } else
+                        runOnPC(false);
                 },
-                accent, black);
-            button({L + 211, y, 183, 39}, L"Остановить плеер", [] {
-                stopSolo();
-                selectOutput(true);
-                autoSolo = false;
-                save();
-            });
-            y += 54;
+                grey, paper, 13);
+            button({L + 204, y, 180, 34}, L"Сменить файл", [] { pick(false, true); }, grey, paper, 13);
+            button(
+                {L + 396, y, 177, 34}, L"Обновить Soloist",
+                [] {
+                    browse(L"https://developer.spotify.com/personal/documentation/soloist/reference/"
+                           L"downloads-and-updates");
+                },
+                grey, paper, 13);
+            y += 58;
         }
-        button(
-            {L, y, 192, 34}, preferPC ? L"Другие устройства" : L"Выбрать этот ПК",
-            [] {
-                if (preferPC) {
-                    selectOutput(false);
-                    save();
-                    go({Devices});
-                } else if (soloState == SoloState::Ready) {
-                    selectOutput(true);
-                    save();
-                } else
-                    runOnPC(false);
-            },
-            grey, paper, 13);
-        button({L + 204, y, 180, 34}, L"Сменить файл", [] { pick(false, true); }, grey, paper, 13);
-        button(
-            {L + 396, y, 177, 34}, L"Обновить Soloist",
-            [] {
-                browse(L"https://developer.spotify.com/personal/documentation/soloist/reference/"
-                       L"downloads-and-updates");
-            },
-            grey, paper, 13);
-        y += 58;
     }
     text(L"Управление", {L, y, C, 34}, 23, paper, 700);
     y += 45;
@@ -504,7 +579,7 @@ float settings(float y) {
         y += 31;
     }
     y += 25;
-    text(L"Spotiblood для Windows   ·   0.2.0   ·   Неофициальный клиент", {L, y, C, 31}, 14, sub);
+    text(L"Spotiblood для Windows   ·   0.3.0   ·   Неофициальный клиент", {L, y, C, 31}, 14, sub);
     button({L, y + 44, 178, 36}, L"Лицензии", [] {
         Menu m;
         for (int id = 40; id <= 42; id++) {
@@ -594,7 +669,7 @@ float table(float y) {
     } else if (page.page == Playlists) {
         button({x, y + 3, 202, 39}, L"Создать плейлист", addMenu, accent, black);
     } else if (!online && (cloudPage() || page.page == Liked || page.page == Recent || page.page == Search))
-        button({x, y + 3, 210, 39}, L"Подключить Spotify", [] { go({Login}); }, accent, black);
+        button({x, y + 3, 210, 39}, L"Подключить Spotify", [] { loginClick(); }, accent, black);
     else if (page.page == Queue && !remote && !rows.empty())
         button({x, y + 3, 188, 39}, L"Очистить очередь", [] {
             line.mine.clear();
