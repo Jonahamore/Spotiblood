@@ -12,8 +12,8 @@
 15 RCDATA "art4.png"
 16 RCDATA "icon.png"
 1 VERSIONINFO
- FILEVERSION 0,3,2,0
- PRODUCTVERSION 0,3,2,0
+ FILEVERSION 0,4,0,0
+ PRODUCTVERSION 0,4,0,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -23,7 +23,7 @@ BEGIN
  BEGIN
  VALUE "ProductName", "Spotiblood"
  VALUE "FileDescription", "Spotiblood (unofficial)"
- VALUE "FileVersion", "0.3.2"
+ VALUE "FileVersion", "0.4.0"
  END
  END
  BLOCK "VarFileInfo"

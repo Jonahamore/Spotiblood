@@ -46,6 +46,7 @@ Place page;
 vector<Place> history, future;
 float scroll = 0, sideScroll = 0, endScroll = 0, sideEnd = 0;
 W query, profile, device, chosen, clientId;
+bool closeToTray = true;
 bool useSDK = true, streamPermission = false, advancedAudio = false, configureId = false;
 bool hasClient() {
     return clientId.size() == 32 &&
@@ -84,6 +85,7 @@ void save() {
               {"client", utf(clientId)},
               {"solo", utf(soloPath)},
               {"sdk", useSDK},
+              {"closeToTray", closeToTray},
               {"pc", preferPC},
               {"auto", autoSolo}};
     writeFile(root / L"state.json", data.dump(-1, ' ', false, J::error_handler_t::replace));
@@ -105,6 +107,7 @@ void restore() {
             gains[i] = clamp(j.at("eq").at(i).get<float>(), -12.f, 12.f);
         clientId = field(j, "client");
         soloPath = field(j, "solo");
+        closeToTray = j.value("closeToTray", true);
         autoSolo = j.value("auto", false);
         useSDK = j.value("sdk", !testing);
         preferPC = !useSDK && j.value("pc", autoSolo);

@@ -79,12 +79,15 @@ void header() {
         if (zone.hot())
             box(zone, n == 2 ? 0xc42b1c : grey);
         icon(n == 0 ? 0xe921 : n == 1 ? IsZoomed(wnd) ? 0xe923 : 0xe922 : 0xe8bb, zone.x + 23, 30, 12, paper);
-        hit(zone, [n] {
-            if (n == 2)
-                PostMessageW(wnd, WM_CLOSE, 0, 0);
-            else
-                ShowWindow(wnd, n == 0 ? SW_MINIMIZE : IsZoomed(wnd) ? SW_RESTORE : SW_MAXIMIZE);
-        });
+        hit(
+            zone,
+            [n] {
+                if (n == 2)
+                    PostMessageW(wnd, WM_CLOSE, 0, 0);
+                else
+                    ShowWindow(wnd, n == 0 ? SW_MINIMIZE : IsZoomed(wnd) ? SW_RESTORE : SW_MAXIMIZE);
+            },
+            n == 2 ? (closeToTray ? L"Свернуть в трей" : L"Выйти из Spotiblood") : L"");
     }
 }
 void sidebar() {
@@ -441,7 +444,31 @@ float settings(float y) {
         },
         online ? grey : accent, online ? paper : black);
     button({L + 201, y, 167, 38}, L"Устройства", [] { go({Devices}); });
-    y += 68;
+    y += 60;
+    Box trayRow{L, y, C, 64};
+    text(L"Продолжать воспроизведение после закрытия окна", {L, y, C - 76, 27}, C < 675 ? 15.f : 17.f, paper,
+         700);
+    text(closeToTray ? L"Крестик сворачивает плеер в трей. Для выхода нажми правой кнопкой на значок."
+                     : L"Крестик закрывает Spotiblood и останавливает музыку.",
+         {L, y + 28, C - 72, 26}, C < 700 ? 12.f : 13.f, sub);
+    float sx = R - 52;
+    box({sx, y + 12, 50, 28},
+        closeToTray ? (trayRow.hot() ? 0xff3554 : accent) : (trayRow.hot() ? 0x747474 : 0x505050), 14);
+    circle(sx + (closeToTray ? 36.f : 14.f), y + 26, 10, paper);
+    hit(
+        trayRow,
+        [] {
+            closeToTray = !closeToTray;
+            try {
+                save();
+            } catch (...) {
+                closeToTray = !closeToTray;
+                throw;
+            }
+            refresh();
+        },
+        L"Работа в фоне");
+    y += 76;
     text(L"Звук на этом ПК", {L, y, C, 35}, 24, paper, 800);
     y += 45;
     text(L"Spotify Web Playback   ·   Без ключа Soloist и привязки телефона", {L, y, C, 28}, 15, paper, 600);
@@ -597,7 +624,7 @@ float settings(float y) {
         y += 31;
     }
     y += 25;
-    text(L"Spotiblood для Windows   ·   0.3.0   ·   Неофициальный клиент", {L, y, C, 31}, 14, sub);
+    text(L"Spotiblood для Windows   ·   0.4.0   ·   Неофициальный клиент", {L, y, C, 31}, 14, sub);
     button({L, y + 44, 178, 36}, L"Лицензии", [] {
         Menu m;
         for (int id = 40; id <= 42; id++) {

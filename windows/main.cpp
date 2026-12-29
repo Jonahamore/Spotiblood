@@ -7,6 +7,7 @@
 #include "actions.h"
 #include "ui.h"
 #include <windowsx.h>
+#include "tray.h"
 bool updateTransport(HWND, const W &, const W &, const W &, bool) noexcept;
 WNDPROC origEdit;
 HBRUSH editBrush;
@@ -234,7 +235,7 @@ void tick() {
     }
     if (online && now >= nextPoll && !fetching && !testing)
         poll();
-    if (playing() && !IsIconic(wnd)) {
+    if (playing() && !inTray && !IsIconic(wnd)) {
         static int last = -1;
         int sec = positionMs / 500;
         if (last != sec || page.page == Now) {
@@ -244,9 +245,21 @@ void tick() {
     }
 }
 LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (taskbarCreated && m == taskbarCreated && inTray) {
+        if (!addTrayIcon())
+            showPlayer();
+        return 0;
+    }
     switch (m) {
+    case showPlayerMessage:
+        showPlayer();
+        return 0;
+    case trayCallback:
+        trayEvent(w, l);
+        return 0;
     case WM_CREATE: {
         wnd = h;
+        taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
         dpi = GetDpiForWindow(h) / 96.f;
         editBrush = CreateSolidBrush(RGB(36, 36, 36));
         auto make = [h]() {
@@ -321,7 +334,7 @@ LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
         BeginPaint(h, &ps);
-        if (!IsIconic(h)) {
+        if (!inTray && !IsIconic(h)) {
             if (!screen) {
                 RECT r{};
                 GetClientRect(h, &r);
@@ -477,16 +490,21 @@ LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
         refresh();
         return 0;
     case WM_CLOSE:
+        closePlayerWindow();
+        return 0;
+    case WM_QUERYENDSESSION:
         try {
             save();
         } catch (...) {
-            if (MessageBoxW(h, L"Не удалось сохранить настройки. Всё равно выйти?", L"Spotiblood", MB_YESNO) !=
-                IDYES)
-                return 0;
         }
-        DestroyWindow(h);
+        return TRUE;
+    case WM_ENDSESSION:
+        if (w)
+            DestroyWindow(h);
         return 0;
     case WM_DESTROY:
+        KillTimer(h, 1);
+        removeTrayIcon();
         ++generation;
         updateTransport(h, L"", L"", L"", false);
         stopBrowser();
@@ -514,8 +532,9 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 int run(HINSTANCE inst, W args) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     check(RoInitialize(RO_INIT_SINGLETHREADED));
-    testing = args == L"--test-browser" || args == L"--test-solo" || args == L"--test" || args == L"--bench" ||
-              args == L"--smoke" || args == L"--snap" || args == L"--check-network";
+    testing = args == L"--test-tray" || args == L"--test-browser" || args == L"--test-solo" ||
+              args == L"--test" || args == L"--bench" || args == L"--smoke" || args == L"--snap" ||
+              args == L"--check-network";
     if (testing) {
         useSDK = false;
         root = fs::current_path() / L"test-output";
@@ -529,10 +548,18 @@ int run(HINSTANCE inst, W args) {
     if (!testing) {
         static HANDLE instance = CreateMutexW(nullptr, FALSE, L"Local\\Spotiblood.SingleWindow");
         if (instance && GetLastError() == ERROR_ALREADY_EXISTS) {
-            HWND existing = FindWindowW(L"Spotiblood.NativePlayer", nullptr);
+            HWND existing = nullptr;
+            for (int i = 0; i < 50 && !existing; ++i) {
+                existing = FindWindowW(L"Spotiblood.NativePlayer", nullptr);
+                if (!existing)
+                    Sleep(20);
+            }
             if (existing) {
-                ShowWindow(existing, SW_RESTORE);
-                SetForegroundWindow(existing);
+                DWORD pid = 0;
+                GetWindowThreadProcessId(existing, &pid);
+                if (pid)
+                    AllowSetForegroundWindow(pid);
+                PostMessageW(existing, showPlayerMessage, 0, 0);
                 if (!args.empty())
                     MessageBoxW(existing, L"Перетащи файлы в открытое окно Spotiblood.", L"Spotiblood", MB_OK);
                 return 0;
@@ -550,7 +577,7 @@ int run(HINSTANCE inst, W args) {
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.lpfnWndProc = proc;
-    wc.lpszClassName = L"Spotiblood.NativePlayer";
+    wc.lpszClassName = testing ? L"Spotiblood.TestPlayer" : L"Spotiblood.NativePlayer";
     RegisterClassW(&wc);
     RECT area{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
@@ -575,6 +602,8 @@ int run(HINSTANCE inst, W args) {
     if (!IsWindowVisible(h))
         ShowWindow(h, SW_SHOWNOACTIVATE);
     UpdateWindow(h);
+    if (args == L"--test-tray")
+        return testTrayExit();
     if (args == L"--bench")
         return benchmark();
     if (args == L"--smoke")

@@ -1,7 +1,7 @@
 param([switch]$Network)
 $ErrorActionPreference = 'Stop'
 $exe = (Resolve-Path (Join-Path $PSScriptRoot '..\out\Spotiblood.exe')).Path
-$modes = @('--test','--smoke','--snap')
+$modes = @('--test','--smoke','--snap','--test-tray')
 if ($Network) { $modes += '--check-network' }
 $modes += @('--bench') * 9
 foreach ($mode in $modes) {

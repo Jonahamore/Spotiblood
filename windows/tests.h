@@ -265,6 +265,14 @@ int testBrowser() {
     DestroyWindow(wnd);
     return sdkDiagnostic == 1 && !popped ? 0 : 1;
 }
+int testTrayExit() {
+    closeToTray = true;
+    SendMessageW(wnd, WM_CLOSE, 0, 0);
+    if (!inTray || IsWindowVisible(wnd))
+        return 1;
+    trayAction(TrayExit);
+    return !IsWindow(wnd) && !inTray ? 0 : 1;
+}
 int smoke() {
     ofstream out(root / L"smoke.txt");
     int failures = 0;
@@ -313,6 +321,18 @@ int smoke() {
     playRows(rows, 0);
     test(wait(4000, [] { return positionMs >= 100; }) && playing(), "audio thread + playhead");
     test(lengthMs >= 980 && lengthMs <= 1020, "duration");
+    int startAt = positionMs.load();
+    SendMessageW(wnd, WM_CLOSE, 0, 0);
+    test(inTray && IsWindow(wnd) && !IsWindowVisible(wnd), "close to Windows tray");
+    test(wait(450, [&] { return positionMs.load() >= startAt + 90; }) && playing(),
+         "playback advances while hidden");
+    if (inTray) {
+        SendMessageW(wnd, taskbarCreated, 0, 0);
+        test(inTray && !IsWindowVisible(wnd), "tray icon survives Explorer restart notification");
+        SendMessageW(wnd, trayCallback, trayV4 ? 0 : trayId,
+                     trayV4 ? MAKELPARAM(NIN_SELECT, trayId) : WM_LBUTTONUP);
+    }
+    test(IsWindowVisible(wnd) && !inTray, "tray click restores player");
     toggle();
     test(paused, "pause");
     seekTo(420);
@@ -320,6 +340,19 @@ int smoke() {
     toggle();
     out << "SMTC " << updateTransport(wnd, current.id, current.name, current.by, playing()) << endl;
     test(wait(3500, [] { return paused.load(); }) && positionMs == 0, "resume and reach end");
+    go({Settings});
+    UpdateWindow(wnd);
+    auto toggleTray =
+        find_if(hits.begin(), hits.end(), [](const Hit &item) { return item.help == L"Работа в фоне"; });
+    test(closeToTray && toggleTray != hits.end(), "background playback enabled by default");
+    if (toggleTray != hits.end()) {
+        auto click = toggleTray->click;
+        click();
+        closeToTray = true;
+        restore();
+        test(!closeToTray, "background setting stays off across restart");
+        click();
+    }
     go({Home});
     UpdateWindow(wnd);
     auto z = findHit(L + 55, top + 441);
@@ -400,6 +433,11 @@ int smoke() {
     sdkEvent("state/1/1/800/3000");
     test(!sdkGesture && sdkHidden, "successful background audio clears manual prompt");
     test(running && positionMs == 800, "SDK progress starts playback");
+    SendMessageW(wnd, WM_CLOSE, 0, 0);
+    sdkEvent("state/1/1/1190/3000");
+    test(inTray && engine && running && positionMs == 1190, "SDK remains live while hidden");
+    SendMessageW(wnd, showPlayerMessage, 0, 0);
+    test(!inTray && IsWindowVisible(wnd), "second launch restores from tray");
     toggle();
     test(!running && engine->sync().at("commands").back() == "pause", "pause via SDK");
     sdkEvent("state/1/0/1400/3000");
@@ -416,6 +454,8 @@ int smoke() {
     skip(1);
     test(engine->sync().at("commands").back() == "next", "skip via SDK");
     shutdownSDK();
-    DestroyWindow(wnd);
+    closeToTray = false;
+    SendMessageW(wnd, WM_CLOSE, 0, 0);
+    test(!IsWindow(wnd) && !inTray, "disabled tray setting exits on close");
     return failures;
 }
