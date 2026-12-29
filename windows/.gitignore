@@ -1,0 +1,5 @@
+test-output/
+*.obj
+*.res
+*.exe
+*.pdb

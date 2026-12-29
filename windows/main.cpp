@@ -1,0 +1,646 @@
+#include "base.h"
+#include "sound.h"
+#include "spotify.h"
+#include "app.h"
+#include "draw.h"
+#include "actions.h"
+#include "ui.h"
+#include <windowsx.h>
+bool updateTransport(HWND, const W &, const W &, const W &, bool) noexcept;
+WNDPROC origEdit;
+HBRUSH editBrush;
+HFONT editFont;
+bool changing = false, pressed = false, hoverSent = false;
+float grabOffset = 0;
+
+ULONGLONG searchDue = 0;
+void setupInput(W value, bool focus) {
+    if (!edit)
+        return;
+    changing = true;
+    searchDue = 0;
+    SetWindowTextW(edit, value.c_str());
+    layout();
+    ShowWindow(edit, focus || !value.empty() || page.page == Login ? SW_SHOW : SW_HIDE);
+    SetFocus(focus ? edit : wnd);
+    if (focus)
+        SendMessageW(edit, EM_SETSEL, 0, -1);
+    changing = false;
+    refresh();
+}
+void doSearch() {
+    searchDue = 0;
+    if (page.page == Login || onName)
+        return;
+    bool active = GetFocus() == edit;
+    if (page.page != Search) {
+        history.push_back(page);
+        future.clear();
+        mode = 0;
+    }
+    page = {Search, {}, query};
+    scroll = 0;
+    loadView();
+    if (active)
+        SetFocus(edit);
+}
+LRESULT CALLBACK editProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_KEYDOWN) {
+        if (w == 'A' && GetKeyState(VK_CONTROL) < 0) {
+            SendMessageW(h, EM_SETSEL, 0, -1);
+            return 0;
+        }
+        if (w == VK_RETURN || w == VK_ESCAPE) {
+            if (h == nameEdit)
+                finishPrompt(w == VK_RETURN);
+            else if (w == VK_ESCAPE) {
+                if (page.page == Login)
+                    travel(false);
+                else {
+                    SetFocus(wnd);
+                    if (page.page == Search)
+                        travel(false);
+                }
+            } else if (page.page == Login)
+                signIn();
+            else {
+                doSearch();
+                SetFocus(wnd);
+            }
+            return 0;
+        }
+    }
+    if (m == WM_CHAR && (w == 13 || w == 27 || w == 1))
+        return 0;
+    if (m == WM_KILLFOCUS && h == edit && !changing && query.empty() && page.page != Login)
+        ShowWindow(edit, SW_HIDE);
+    if (m == WM_SETFOCUS || m == WM_KILLFOCUS)
+        refresh();
+    return CallWindowProcW(origEdit, h, m, w, l);
+}
+void setFont() {
+    HFONT old = editFont;
+    editFont = CreateFontW(-int(15 * dpi), 0, 0, 0, 400, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0,
+                           CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    for (HWND h : {edit, nameEdit})
+        SendMessageW(h, WM_SETFONT, (WPARAM)editFont, TRUE);
+    if (old)
+        DeleteObject(old);
+}
+void key(UINT k) {
+    if (onName) {
+        if (k == VK_ESCAPE)
+            finishPrompt(false);
+        return;
+    }
+    bool ctrl = GetKeyState(VK_CONTROL) < 0;
+    if ((k == 'L' && ctrl) || k == VK_OEM_2 || (k == 'F' && ctrl)) {
+        if (page.page == Login)
+            go({Search});
+        else
+            setupInput(query, true);
+        return;
+    }
+    if (ctrl) {
+        if (k == 'O')
+            pick(false);
+        if (k == 'N')
+            createList(false);
+        if (k == '1')
+            go({Home});
+        if (k == '3')
+            go({Liked});
+        if (k == '4')
+            go({Files});
+        if (k == VK_RIGHT)
+            skip(1);
+        if (k == VK_LEFT)
+            skip(-1);
+        if (k == VK_UP)
+            setVol(vol() + 5);
+        if (k == VK_DOWN)
+            setVol(vol() - 5);
+        return;
+    }
+    switch (k) {
+    case VK_SPACE:
+    case VK_MEDIA_PLAY_PAUSE:
+        toggle();
+        break;
+    case VK_MEDIA_NEXT_TRACK:
+        skip(1);
+        break;
+    case VK_MEDIA_PREV_TRACK:
+        skip(-1);
+        break;
+    case VK_LEFT:
+        seekTo(positionMs - 5000);
+        break;
+    case VK_RIGHT:
+        seekTo(positionMs + 5000);
+        break;
+    case 'Q':
+        go({Queue});
+        break;
+    case 'E':
+        go({Equalizer});
+        break;
+    case 'P':
+        go({Now});
+        break;
+    case 'V':
+        if (page.page == Now) {
+            visual = (visual + 1) % 3;
+            refresh();
+        } else
+            go({Now});
+        break;
+    case 'L':
+        go({Now});
+        scroll = 350;
+        refresh();
+        break;
+    case 'R':
+        repeatMode();
+        break;
+    case 'M':
+        mute();
+        break;
+    case 'S':
+        shuffleMode();
+        break;
+    case VK_ESCAPE:
+    case VK_BACK:
+        travel(false);
+        break;
+    case VK_HOME:
+        scroll = 0;
+        break;
+    case VK_END:
+        scroll = endScroll;
+        break;
+    case VK_NEXT:
+    case VK_PRIOR:
+    case VK_DOWN:
+    case VK_UP:
+        scroll = clamp(scroll + (k == VK_NEXT    ? 405.f
+                                 : k == VK_PRIOR ? -405.f
+                                 : k == VK_DOWN  ? 58.f
+                                                 : -58.f),
+                       0.f, endScroll);
+        break;
+    }
+    refresh();
+}
+void drag(bool done) {
+    if (dragging == 1) {
+        seekPreview = int(lengthMs * clamp((mx - seekBox.x) / seekBox.w, 0.f, 1.f));
+        if (done)
+            seekTo(seekPreview);
+    }
+    if (dragging == 2)
+        setVol((int)round(100 * clamp((mx - volumeBox.x) / volumeBox.w, 0.f, 1.f)), done);
+    if (dragging == 3)
+        scroll = clamp((my - top - grabOffset) / (bottom - top - bar.h), 0.f, 1.f) * endScroll;
+    if (dragging >= 10) {
+        preset = -1;
+        gains[dragging - 10] = clamp(round((eqY + 96 - my) / 4) * .5f, -12.f, 12.f);
+    }
+    refresh();
+}
+void tick() {
+    auto now = GetTickCount64();
+    updateTransport(wnd, current.id, current.name, current.by, playing());
+    if (searchDue && now >= searchDue)
+        doSearch();
+    if (note.size() && now > until) {
+        note.clear();
+        refresh();
+    }
+    if (lastMove && !hoverSent && now - lastMove > 650) {
+        hoverSent = true;
+        if (findHit(mx, my).help.size())
+            refresh();
+    }
+    if (soloProcess && WaitForSingleObject(soloProcess, 0) == WAIT_OBJECT_0) {
+        DWORD code = 0;
+        GetExitCodeProcess(soloProcess, &code);
+        stopSolo();
+        if (code == 10)
+            tell(L"Срок сборки Soloist истёк. Скачай обновление.");
+        else if (code)
+            tell(L"Soloist завершился с ошибкой · " + to_wstring(code));
+        else if (soloSetup)
+            tell(L"Ключ сохранён. Запусти Soloist.");
+    }
+    if (remote && running) {
+        int ms = positionMs + (int)(now - lastTick);
+        lastTick = now;
+        if (lengthMs && ms >= lengthMs && positionMs < lengthMs)
+            nextPoll = now + 900;
+        positionMs = lengthMs ? min(ms, lengthMs.load()) : ms;
+    }
+    if (online && now >= nextPoll && !fetching && !testing)
+        poll();
+    if (playing() && !IsIconic(wnd)) {
+        static int last = -1;
+        int sec = positionMs / 500;
+        if (last != sec || page.page == Now) {
+            refresh();
+            last = sec;
+        }
+    }
+}
+LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_CREATE: {
+        wnd = h;
+        dpi = GetDpiForWindow(h) / 96.f;
+        editBrush = CreateSolidBrush(RGB(36, 36, 36));
+        auto make = [h]() {
+            return CreateWindowExW(0, L"EDIT", nullptr, WS_CHILD | ES_AUTOHSCROLL, 0, 0, 200, 24, h, nullptr,
+                                   GetModuleHandleW(nullptr), nullptr);
+        };
+        edit = make();
+        nameEdit = make();
+        origEdit = (WNDPROC)SetWindowLongPtrW(edit, GWLP_WNDPROC, (LONG_PTR)editProc);
+        SetWindowLongPtrW(nameEdit, GWLP_WNDPROC, (LONG_PTR)editProc);
+        SendMessageW(edit, EM_SETLIMITTEXT, 255, 0);
+        SendMessageW(nameEdit, EM_SETLIMITTEXT, 120, 0);
+        setFont();
+        DragAcceptFiles(h, TRUE);
+        SetTimer(h, 1, 100, nullptr);
+        return 0;
+    }
+    case WM_GETMINMAXINFO: {
+        auto p = (MINMAXINFO *)l;
+        float scale = GetDpiForWindow(h) / 96.f;
+        p->ptMinTrackSize = {LONG(924 * scale), LONG(645 * scale)};
+        MONITORINFO mi{sizeof mi};
+        if (GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) {
+            auto r = mi.rcWork;
+            p->ptMaxPosition = {r.left - mi.rcMonitor.left, r.top - mi.rcMonitor.top};
+            p->ptMaxSize = {r.right - r.left, r.bottom - r.top};
+        }
+        return 0;
+    }
+    case WM_NCCALCSIZE:
+        return 0;
+    case WM_NCHITTEST: {
+        POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        ScreenToClient(h, &p);
+        float x = p.x / dpi, y = p.y / dpi;
+        if (!IsZoomed(h)) {
+            if (y < 5)
+                return x < 8 ? HTTOPLEFT : x > Wd - 8 ? HTTOPRIGHT : HTTOP;
+            if (y >= Ht - 5)
+                return x < 8 ? HTBOTTOMLEFT : x > Wd - 8 ? HTBOTTOMRIGHT : HTBOTTOM;
+            if (x < 5)
+                return HTLEFT;
+            if (x >= Wd - 5)
+                return HTRIGHT;
+        }
+        if (!onName && y < top && !findHit(x, y).click)
+            return HTCAPTION;
+        return HTCLIENT;
+    }
+    case WM_DPICHANGED: {
+        dpi = HIWORD(w) / 96.f;
+        auto r = (RECT *)l;
+        if (screen)
+            screen->SetDpi(96 * dpi, 96 * dpi);
+        setFont();
+        SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER);
+        return 0;
+    }
+    case WM_SIZE:
+        if (w != SIZE_MINIMIZED) {
+            Wd = LOWORD(l) / dpi;
+            Ht = HIWORD(l) / dpi;
+            if (screen)
+                screen->Resize(SizeU(LOWORD(l), HIWORD(l)));
+            if (edit)
+                layout();
+            refresh();
+        }
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        BeginPaint(h, &ps);
+        if (!IsIconic(h)) {
+            if (!screen) {
+                RECT r{};
+                GetClientRect(h, &r);
+                auto props =
+                    RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE, PixelFormat(), dpi * 96, dpi * 96);
+                check(fac->CreateHwndRenderTarget(
+                    props, HwndRenderTargetProperties(h, SizeU(max(1L, r.right), max(1L, r.bottom))), &screen));
+                rt = screen.Get();
+            }
+            draw();
+        }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_CTLCOLOREDIT:
+        SetTextColor((HDC)w, RGB(255, 255, 255));
+        SetBkColor((HDC)w, RGB(36, 36, 36));
+        return (LRESULT)editBrush;
+    case WM_COMMAND:
+        if ((HWND)l == edit && HIWORD(w) == EN_CHANGE && !changing) {
+            wchar_t buf[260]{};
+            GetWindowTextW(edit, buf, 260);
+            if (page.page == Login)
+                clientId = buf;
+            else {
+                query = buf;
+                searchDue = GetTickCount64() + (online ? 500 : 100);
+            }
+            refresh();
+        }
+        return 0;
+    case WM_SYSKEYDOWN:
+        if (w == VK_LEFT || w == VK_RIGHT) {
+            travel(w == VK_RIGHT);
+            return 0;
+        }
+        break;
+    case WM_KEYDOWN:
+        key((UINT)w);
+        return 0;
+    case WM_APPCOMMAND:
+        switch (GET_APPCOMMAND_LPARAM(l)) {
+        case APPCOMMAND_MEDIA_PLAY_PAUSE:
+            toggle();
+            return TRUE;
+        case APPCOMMAND_MEDIA_NEXTTRACK:
+            skip(1);
+            return TRUE;
+        case APPCOMMAND_MEDIA_PREVIOUSTRACK:
+            skip(-1);
+            return TRUE;
+        }
+        break;
+    case WM_DROPFILES: {
+        HDROP drop = (HDROP)w;
+        UINT count = DragQueryFileW(drop, 0xffffffff, nullptr, 0);
+        vector<W> paths;
+        for (UINT i = 0; i < count; i++) {
+            wchar_t file[32768]{};
+            DragQueryFileW(drop, i, file, 32768);
+            paths.push_back(file);
+        }
+        DragFinish(drop);
+        importPaths(paths);
+        return 0;
+    }
+    case WM_MOUSEWHEEL:
+        if (!onName) {
+            float d = GET_WHEEL_DELTA_WPARAM(w) * .77f;
+            if (mx < side)
+                sideScroll = clamp(sideScroll - d, 0.f, sideEnd);
+            else
+                scroll = clamp(scroll - d, 0.f, endScroll);
+            refresh();
+        }
+        return 0;
+    case WM_MOUSELEAVE:
+        mx = my = -1;
+        lastMove = 0;
+        refresh();
+        return 0;
+    case WM_XBUTTONUP:
+        travel(HIWORD(w) == XBUTTON2);
+        return TRUE;
+    case WM_SETCURSOR:
+        if (LOWORD(l) == HTCLIENT) {
+            SetCursor(LoadCursorW(nullptr, findHit(mx, my).click ? IDC_HAND : IDC_ARROW));
+            return TRUE;
+        }
+        break;
+    case WM_MOUSEMOVE:
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+    case WM_RBUTTONUP: {
+        mx = GET_X_LPARAM(l) / dpi;
+        my = GET_Y_LPARAM(l) / dpi;
+        auto item = findHit(mx, my);
+        lastMove = GetTickCount64();
+        hoverSent = false;
+        if (m == WM_MOUSEMOVE) {
+            TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, h, 0};
+            TrackMouseEvent(&t);
+            if (dragging)
+                drag(false);
+            refresh();
+        }
+        if (m == WM_LBUTTONDOWN) {
+            if (!onName)
+                SetFocus(h);
+            pressed = true;
+            SetCapture(h);
+            dragging = item.drag;
+            grabOffset = my - bar.y;
+            if (dragging)
+                drag(false);
+        }
+        if (m == WM_LBUTTONUP && pressed) {
+            int was = dragging;
+            if (was)
+                drag(true);
+            pressed = false;
+            dragging = 0;
+            ReleaseCapture();
+            if (!was && item.click)
+                item.click();
+            refresh();
+        }
+        if (m == WM_RBUTTONUP && item.menu)
+            item.menu();
+        return 0;
+    }
+    case WM_CAPTURECHANGED:
+        pressed = false;
+        dragging = 0;
+        return 0;
+    case WM_TIMER:
+        tick();
+        return 0;
+    case WM_APP + 1: {
+        unique_ptr<Task> task((Task *)l);
+        (*task)();
+        return 0;
+    }
+    case WM_APP + 5:
+        if (w == 1 && !playing() || w == 2 && playing())
+            toggle();
+        else if (w == 3)
+            skip(1);
+        else if (w == 4)
+            skip(-1);
+        return 0;
+    case WM_APP + 3:
+        refresh();
+        return 0;
+    case WM_CLOSE:
+        try {
+            save();
+        } catch (...) {
+            if (MessageBoxW(h, L"Не удалось сохранить настройки. Всё равно выйти?", L"Spotiblood", MB_YESNO) !=
+                IDYES)
+                return 0;
+        }
+        DestroyWindow(h);
+        return 0;
+    case WM_DESTROY:
+        ++generation;
+        updateTransport(h, L"", L"", L"", false);
+        stopSolo();
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    try {
+        return handle(h, m, w, l);
+    } catch (W s) {
+        if (m == WM_PAINT) {
+            ValidateRect(h, nullptr);
+            PostQuitMessage(2);
+        } else
+            tell(s);
+    } catch (...) {
+        tell(L"Ошибка Windows");
+    }
+    return 0;
+}
+#include "tests.h"
+int run(HINSTANCE inst, W args) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    check(RoInitialize(RO_INIT_SINGLETHREADED));
+    testing = args == L"--test" || args == L"--bench" || args == L"--smoke" || args == L"--snap" ||
+              args == L"--check-network";
+    if (testing) {
+        root = fs::current_path() / L"test-output";
+    } else {
+        PWSTR dest = nullptr;
+        check(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &dest));
+        root = fs::path(dest) / L"Spotiblood";
+        CoTaskMemFree(dest);
+    }
+    fs::create_directories(root);
+    if (!testing) {
+        static HANDLE instance = CreateMutexW(nullptr, FALSE, L"Local\\Spotiblood.SingleWindow");
+        if (instance && GetLastError() == ERROR_ALREADY_EXISTS) {
+            HWND existing = FindWindowW(L"Spotiblood.NativePlayer", nullptr);
+            if (existing) {
+                ShowWindow(existing, SW_RESTORE);
+                SetForegroundWindow(existing);
+                if (!args.empty())
+                    MessageBoxW(existing, L"Перетащи файлы в открытое окно Spotiblood.", L"Spotiblood", MB_OK);
+                return 0;
+            }
+        }
+    }
+    if (args == L"--test" || args == L"--check-network")
+        return tests(args);
+    check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, fac.GetAddressOf()));
+    check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                              (IUnknown **)fonts.GetAddressOf()));
+    check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)));
+    WNDCLASSW wc{};
+    wc.hInstance = inst;
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpfnWndProc = proc;
+    wc.lpszClassName = L"Spotiblood.NativePlayer";
+    RegisterClassW(&wc);
+    RECT area{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    float scale = GetDpiForSystem() / 96.f;
+    int width = min(int(1260 * scale), int(area.right - area.left - 40)),
+        height = min(int(782 * scale), int(area.bottom - area.top - 30));
+    HWND h =
+        CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"Spotiblood", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                        (area.right + area.left - width) / 2, (area.bottom + area.top - height) / 2, width,
+                        height, nullptr, nullptr, inst, nullptr);
+    if (!h)
+        throw W(L"Не удалось создать окно");
+    BOOL dark = TRUE;
+    DwmSetWindowAttribute(h, 20, &dark, sizeof dark);
+    if (args == L"--snap") {
+        snapshots();
+        return 0;
+    }
+    ShowWindow(h, testing ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL);
+    if (!IsWindowVisible(h))
+        ShowWindow(h, SW_SHOWNOACTIVATE);
+    UpdateWindow(h);
+    if (args == L"--bench")
+        return benchmark();
+    if (args == L"--smoke")
+        return smoke();
+    restore();
+    if (autoSolo && !soloPath.empty())
+        startSolo(false);
+    if (fs::exists(root / L"session.bin"))
+        web.push([] {
+            spotify.restore();
+            spotify.exchange("grant_type=refresh_token&refresh_token=" + encode(spotify.renew));
+            post(connected);
+        });
+    disk.push([] {
+        auto j = loadJson(root / L"library.json");
+        if (j.is_array()) {
+            List v = j.get<List>();
+            post([v = move(v)]() mutable {
+                files = move(v);
+                if (page.page == Files || page.page == Search || page.page == Artists || page.page == Albums)
+                    loadView();
+                refresh();
+            });
+        }
+    });
+    if (args.size() && !testing) {
+        int count = 0;
+        auto av = CommandLineToArgvW(GetCommandLineW(), &count);
+        vector<W> paths;
+        for (int i = 1; i < count; i++)
+            paths.emplace_back(av[i]);
+        LocalFree(av);
+        importPaths(paths);
+    }
+    refresh();
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == WM_KEYDOWN && msg.hwnd == h && msg.wParam == VK_OEM_2) {
+            key(VK_OEM_2);
+            continue;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return (int)msg.wParam;
+}
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR args, int) {
+    int result = 1;
+    try {
+        result = run(inst, args);
+    } catch (...) {
+        W s = L"Не удалось запустить Spotiblood";
+        try {
+            throw;
+        } catch (W err) {
+            s = err;
+        } catch (...) {
+        }
+        if (testing)
+            ofstream(root / L"error.txt") << utf(s);
+        else
+            MessageBoxW(nullptr, s.c_str(), L"Spotiblood", MB_ICONERROR);
+    }
+    ExitProcess(result);
+}

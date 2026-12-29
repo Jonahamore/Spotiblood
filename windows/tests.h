@@ -1,0 +1,289 @@
+#pragma once
+void snapshot(W name, Page p, int w = 1260, int h = 782, float scale = 1) {
+    page = {p};
+    Wd = (float)w;
+    Ht = (float)h;
+    dpi = scale;
+    loadView();
+    dropImages();
+    ComPtr<IWICBitmap> img;
+    check(wic->CreateBitmap(int(w * scale), int(h * scale), GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad,
+                            &img));
+    ComPtr<ID2D1RenderTarget> target;
+    check(fac->CreateWicBitmapRenderTarget(
+        img.Get(),
+        RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE, PixelFormat(), 96 * scale, 96 * scale),
+        &target));
+    rt = target.Get();
+    draw();
+    rt = nullptr;
+    dropImages();
+    ComPtr<IWICStream> stream;
+    check(wic->CreateStream(&stream));
+    check(stream->InitializeFromFilename((root / (name + L".png")).c_str(), GENERIC_WRITE));
+    ComPtr<IWICBitmapEncoder> png;
+    check(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &png));
+    check(png->Initialize(stream.Get(), WICBitmapEncoderNoCache));
+    ComPtr<IWICBitmapFrameEncode> frame;
+    check(png->CreateNewFrame(&frame, nullptr));
+    check(frame->Initialize(nullptr));
+    check(frame->WriteSource(img.Get(), nullptr));
+    check(frame->Commit());
+    check(png->Commit());
+}
+void snapshots() {
+    snapshot(L"home", Home);
+    snapshot(L"compact", Home, 924, 645);
+    snapshot(L"settings", Settings);
+    snapshot(L"eq", Equalizer, 1050, 680, 1.25f);
+    snapshot(L"login", Login, 960, 680);
+    for (int i = 0; i < 10000; i++)
+        files.push_back({L"file" + to_wstring(i), L"Тестовая запись " + to_wstring(i + 1), L"Проверка аудио",
+                         L"Папка", L"", 180400});
+    current = files[1];
+    likes = {files[2]};
+    snapshot(L"list", Files);
+}
+double sinceStart() {
+    FILETIME born{}, b{}, c{}, d{}, now{};
+    GetProcessTimes(GetCurrentProcess(), &born, &b, &c, &d);
+    GetSystemTimePreciseAsFileTime(&now);
+    auto val = [](FILETIME t) { return (ULONGLONG(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+    return (val(now) - val(born)) / 10000.;
+}
+int benchmark() {
+    double ms = sinceStart();
+    if (!screen || !ink || hits.empty())
+        throw W(L"Нет отрисованного кадра");
+    PROCESS_MEMORY_COUNTERS_EX stats{};
+    stats.cb = sizeof stats;
+    GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&stats, sizeof stats);
+    ofstream(root / L"bench.csv", ios::app)
+        << ms << "," << stats.WorkingSetSize / 1048576. << "," << stats.PrivateUsage / 1048576. << "," << Wd
+        << "," << Ht << "," << dpi << "\n";
+    return 0;
+}
+int tests(W args) {
+    ofstream out(root / (args == L"--test" ? L"tests.txt" : L"net-tests.txt"));
+    int failures = 0;
+    auto test = [&](bool ok, S what) {
+        out << (ok ? "PASS " : "FAIL ") << what << endl;
+        if (!ok)
+            ++failures;
+    };
+    if (args == L"--check-network") {
+        auto a = request(L"api.spotify.com", L"/v1/me");
+        ofstream(root / L"network.txt") << a.status;
+        return a.status == 401 ? 0 : 1;
+    }
+    auto tags = readLrc("[00:01.25][00:05.8]test");
+    test(tags.size() == 2 && tags.front().first == 1250 && tags.back().first == 5800, "local LRC timestamps");
+    test(challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") ==
+             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+         "PKCE RFC 7636");
+    test(nonce().size() == 64 && nonce() != nonce(), "random verifier");
+    test(parameter("/callback?code=a%2Bb&state=123", "code") == "a+b", "loopback parsing");
+    try {
+        test(protect(protect("test only", true), false) == "test only", "DPAPI");
+    } catch (...) {
+        out << "SKIP DPAPI unavailable in this logon session, memory-only mode" << endl;
+    }
+    Item a{L"1", L"Начало"}, b{L"2"}, c{L"3"};
+    Line q;
+    q.start({a, b, c}, 0);
+    q.mine.push_back({c});
+    test(q.next(true) && q.now.t.id == c.id && q.next(true) && q.now.t.id == b.id, "priority queue");
+    q.repeat = 2;
+    test(q.next(false) && q.now.t.id == b.id, "repeat one");
+    q.repeat = 1;
+    q.next(true);
+    test(q.next(true) && q.now.t.id == a.id, "repeat all");
+    q.shuffled = true;
+    q.deal();
+    test(q.rest.size() == 2, "shuffle");
+    test(J(a).get<Item>().name == a.name, "unicode storage");
+    J fixture = J::parse(
+        R"([{"item":{"uri":"spotify:track:1","name":"A","artists":[{"name":"X"}],"album":{"name":"B","images":[{"url":"C"}]},"duration_ms":12}},{"track":{"uri":"spotify:track:2","name":"D"}},{"item":null}])");
+    auto items = parseList(fixture);
+    test(items.size() == 2 && items.at(0).pic == L"C" && items[0].by == L"X" && items[1].name == L"D",
+         "playlist response including legacy and unavailable rows");
+    test(spotifyResource(L"https://open.spotify.com/intl-ru/album/0123456789012345678901?si=abc") ==
+                 "albums/0123456789012345678901" &&
+             spotifyResource(L"spotify:track:0123456789012345678901") == "tracks/0123456789012345678901",
+         "Spotify links");
+    volume = 100;
+    short data[4096]{};
+    data[0] = 16000;
+    Eq eq;
+    eq.run(data, 2048);
+    test(abs(data[0] - 16000) < 2, "flat EQ");
+    setPreset(1);
+    data[0] = 30000;
+    eq.run(data, 2048);
+    test(data[2] != 0 && isfinite(eq.gain), "EQ impulse response");
+    // Silent 48 kHz mono input exercises resampling without playing music.
+    auto path = root / L"silence.wav";
+    {
+        ofstream f(path, ios::binary);
+        auto put = [&](int x, int n = 4) { f.write((char *)&x, n); };
+        f << "RIFF";
+        put(96036);
+        f << "WAVEfmt ";
+        put(16);
+        put(1, 2);
+        put(1, 2);
+        put(48000);
+        put(96000);
+        put(2, 2);
+        put(16, 2);
+        f << "data";
+        put(96000);
+        f << S(96000, '\0');
+    }
+    try {
+        auto rd = decoder(path.wstring());
+        int n = 0;
+        while (true) {
+            ComPtr<IMFSample> s;
+            DWORD f = 0;
+            check(rd->ReadSample(MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, nullptr, &f, nullptr, &s));
+            if (s) {
+                DWORD size;
+                s->GetTotalLength(&size);
+                n += size / 4;
+            }
+            if (f & MF_SOURCE_READERF_ENDOFSTREAM)
+                break;
+        }
+        test(abs(n - 44100) < 200, "Media Foundation 48k mono -> stereo 44.1k, frames " + to_string(n));
+    } catch (W e) {
+        test(false, "decoder " + utf(e));
+    }
+    for (auto ext : {L"mp3", L"flac", L"m4a", L"wma", L"aac", L"ogg", L"opus", L"aiff"}) {
+        auto p = root / (W(L"silence.") + ext);
+        if (!fs::exists(p))
+            continue;
+        try {
+            auto rd = decoder(p.wstring());
+            DWORD flags = 0;
+            ComPtr<IMFSample> sample;
+            check(rd->ReadSample(MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, nullptr, &flags, nullptr, &sample));
+            out << "FORMAT " << utf(ext) << (sample ? " OK" : " no frame") << endl;
+        } catch (W s) {
+            out << "FORMAT " << utf(ext) << " unsupported " << utf(s) << endl;
+        }
+    }
+    try {
+        Device dev;
+        dev.open();
+        short zeros[2048]{};
+        dev.send(zeros, 1024, eq);
+        for (int i = 0; i < 100 && dev.busy(dev.slots[0]); i++)
+            WaitForSingleObject(dev.signal, 20);
+        test(!dev.busy(dev.slots[0]), "Windows sound output silent buffer");
+    } catch (W e) {
+        test(false, utf(e));
+    }
+    return failures;
+}
+
+int smoke() {
+    ofstream out(root / L"smoke.txt");
+    int failures = 0;
+    auto test = [&](bool ok, S what) {
+        out << (ok ? "PASS " : "FAIL ") << what << endl;
+        if (!ok)
+            ++failures;
+    };
+    auto wait = [](int ms, function<bool()> predicate) {
+        ULONGLONG end = GetTickCount64() + ms;
+        while (GetTickCount64() < end) {
+            MSG msg;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (predicate())
+                return true;
+            Sleep(8);
+        }
+        return false;
+    };
+    test(IsWindowVisible(wnd) && rt && hits.size() > 12, "window and first frame");
+    auto file = (root / L"silence.wav").wstring();
+    importPaths({file, file});
+    test(wait(6000, [] { return !scanning; }) && page.page == Files && rows.size() == 1,
+         "import, metadata, deduplication");
+    if (files.empty())
+        return 2;
+    setupInput(L"", true);
+    SetWindowTextW(edit, L"silence");
+    doSearch();
+    test(page.page == Search && rows.size() == 1, "search");
+    like(files[0]);
+    go({Liked});
+    test(rows.size() == 1, "like and navigation");
+    go({Albums});
+    test(rows.size() == 1, "local albums");
+    playRows(rows, 0);
+    test(page.page == Group && rows.size() == 1, "local album tracks");
+    createList(false, files[0]);
+    SetWindowTextW(nameEdit, L"Тест");
+    finishPrompt(true);
+    test(page.page == LocalList && rows.size() == 1, "new local playlist");
+    volume = 0;
+    playRows(rows, 0);
+    test(wait(4000, [] { return positionMs >= 100; }) && playing(), "audio thread + playhead");
+    test(lengthMs >= 980 && lengthMs <= 1020, "duration");
+    toggle();
+    test(paused, "pause");
+    seekTo(420);
+    test(positionMs == 420 && paused, "seek while paused");
+    toggle();
+    out << "SMTC " << updateTransport(wnd, current.id, current.name, current.by, playing()) << endl;
+    test(wait(3500, [] { return paused.load(); }) && positionMs == 0, "resume and reach end");
+    go({Home});
+    UpdateWindow(wnd);
+    auto z = findHit(L + 55, top + 441);
+    test((bool)z.click, "shelf action");
+    test(IsWindowVisible(wnd), "visible");
+    save();
+    likes.clear();
+    playlists.clear();
+    recent.clear();
+    restore();
+    test(likes.size() == 1 && playlists.at(L"Тест").size() == 1 && recent.size() == 1,
+         "restore favorites, playlist and history");
+    test(loadJson(root / L"library.json").get<List>().size() == 1, "restore library file");
+    PROCESS_MEMORY_COUNTERS_EX stats{};
+    GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&stats, sizeof stats);
+    out << "Working set after playback MiB " << stats.WorkingSetSize / 1048576. << endl;
+    // Exercise the same request dispatcher and UI handlers without a real account.
+    atomic<bool> played = false;
+    spotify.fixture = [&](S path, W verb, J data) -> J {
+        if (path.starts_with("search?"))
+            return J::parse(
+                R"({"tracks":{"items":[{"uri":"spotify:track:1","name":"Example","duration_ms":3000}]}})");
+        if (path == "me/player/devices")
+            return J::parse(
+                R"({"devices":[{"name":"Spotiblood","id":"test","type":"Computer","is_active":true}]})");
+        if (path == "me/player/play?device_id=test" && verb == L"PUT" &&
+            data.at("uris").at(0) == "spotify:track:1") {
+            played = true;
+            return {};
+        }
+        throw W(L"Unexpected offline test request");
+    };
+    online = true;
+    go({Devices});
+    test(wait(3000, [] { return !loading; }) && devices.size() == 1, "Spotify Connect device list (fixture)");
+    chosen = L"test";
+    go({Search, {}, L"Example"});
+    test(wait(3000, [] { return !loading; }) && rows.size() == 1 && rows[0].cloud(),
+         "Spotify search (fixture)");
+    playRows(rows, 0);
+    test(wait(3000, [&] { return played.load(); }) && remote && current.cloud(),
+         "Spotify play request (fixture)");
+    DestroyWindow(wnd);
+    return failures;
+}

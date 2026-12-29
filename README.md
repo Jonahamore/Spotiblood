@@ -1,3 +1,10 @@
+# Spotiblood
+
+[Версия для Windows x64, запуск, настройка Spotify и сборка](windows/README.md)
+
+Неофициальная Windows-ветка Bloodify. Запусти `windows\build.cmd` для сборки `out\Spotiblood.exe`. Исходное описание проекта для macOS сохранено ниже.
+
+---
 # Bloodify
 
 A Spotify player for the Mac. It plays your Spotify library and the songs on your Mac, and turns into a full-window visualizer.
@@ -124,3 +131,4 @@ You need Xcode and Blood 0.0.23 ([how to install Blood](https://blood-lang.org))
 MIT, see [LICENSE](LICENSE). The Spotify part is a rewrite of [librespot](https://github.com/librespot-org/librespot) and learned from [Spotifast](https://github.com/crmne/spotifast), [Psst](https://github.com/jpochyla/psst) and [SpotifyScraper](https://github.com/AliAkhtari78/SpotifyScraper). [NOTICE](NOTICE) names everything it is built from.
 
 Spotify is a trademark of Spotify AB.
+
