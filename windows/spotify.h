@@ -90,7 +90,7 @@ struct Response {
 #include "transport.h"
 Response request(W host, W path, W method = L"GET", S body = {}, S token = {}, bool form = false) {
     static HINTERNET session =
-        WinHttpOpen(L"Spotiblood-Windows/0.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+        WinHttpOpen(L"Spotiblood-Windows/0.2", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
     Internet c{WinHttpConnect(session, host.c_str(), 443, 0)};
     Internet r{WinHttpOpenRequest(c.h, method.c_str(), path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                   WINHTTP_DEFAULT_ACCEPT_TYPES,
@@ -348,13 +348,20 @@ struct Spotify {
 S tail(W id) {
     return enc(id.substr(id.rfind(':') + 1));
 }
-// Run only a user-selected copy of the official Spotify Soloist executable.
+#include "soloist.h"
 HANDLE soloProcess = nullptr, soloJob = nullptr;
 bool soloSetup = false;
 W soloPath;
 void stopSolo() {
-    if (soloJob)
+    ++soloEpoch;
+    soloBusy = false;
+    soloState = SoloState::Off;
+    soloStatus = L"Звук на ПК выключен.";
+    if (soloJob) {
         CloseHandle(soloJob);
+        if (soloProcess)
+            WaitForSingleObject(soloProcess, 500);
+    }
     if (soloProcess)
         CloseHandle(soloProcess);
     soloJob = soloProcess = nullptr;
@@ -364,11 +371,18 @@ void startSolo(bool setup) {
         tell(L"Сначала выбери soloist.exe");
         return;
     }
+    if (!signedSoloist(soloPath)) {
+        soloMessage(SoloState::Failed, L"Не удалось проверить подпись Spotify AB. Выбери официальный файл.");
+        tell(soloStatus);
+        return;
+    }
     stopSolo();
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
     W cmd = L"\"" + soloPath + L"\" " +
-            (setup ? W(L"setup-api-key") : W(L"--device-name \"Spotiblood\" --integrator-name Spotiblood"));
+            (setup ? W(L"setup-api-key")
+                   : W(L"--device-name \"Spotiblood\" --integrator-name Spotiblood --ws 127.0.0.1:0 "
+                       L"--cache-size 500"));
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
     info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -394,5 +408,9 @@ void startSolo(bool setup) {
     soloSetup = setup;
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
-    tell(setup ? L"Введи ключ в окне Spotify Soloist" : L"В Spotify выбери устройство Spotiblood");
+    soloStarted = GetTickCount64();
+    soloProbeAt = soloStarted + 750;
+    soloMessage(setup ? SoloState::Key : SoloState::Starting,
+                setup ? L"Вставь ключ в окне Soloist и нажми Enter. Символы будут скрыты."
+                      : L"Запускаю звук на этом ПК…");
 }

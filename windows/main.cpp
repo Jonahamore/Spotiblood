@@ -222,17 +222,7 @@ void tick() {
         if (findHit(mx, my).help.size())
             refresh();
     }
-    if (soloProcess && WaitForSingleObject(soloProcess, 0) == WAIT_OBJECT_0) {
-        DWORD code = 0;
-        GetExitCodeProcess(soloProcess, &code);
-        stopSolo();
-        if (code == 10)
-            tell(L"Срок сборки Soloist истёк. Скачай обновление.");
-        else if (code)
-            tell(L"Soloist завершился с ошибкой · " + to_wstring(code));
-        else if (soloSetup)
-            tell(L"Ключ сохранён. Запусти Soloist.");
-    }
+    soloTick(now);
     if (remote && running) {
         int ms = positionMs + (int)(now - lastTick);
         lastTick = now;
@@ -521,8 +511,8 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 int run(HINSTANCE inst, W args) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     check(RoInitialize(RO_INIT_SINGLETHREADED));
-    testing = args == L"--test" || args == L"--bench" || args == L"--smoke" || args == L"--snap" ||
-              args == L"--check-network";
+    testing = args == L"--test-solo" || args == L"--test" || args == L"--bench" || args == L"--smoke" ||
+              args == L"--snap" || args == L"--check-network";
     if (testing) {
         root = fs::current_path() / L"test-output";
     } else {
@@ -545,7 +535,7 @@ int run(HINSTANCE inst, W args) {
             }
         }
     }
-    if (args == L"--test" || args == L"--check-network")
+    if (args == L"--test-solo" || args == L"--test" || args == L"--check-network")
         return tests(args);
     check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, fac.GetAddressOf()));
     check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
@@ -584,8 +574,7 @@ int run(HINSTANCE inst, W args) {
     if (args == L"--smoke")
         return smoke();
     restore();
-    if (autoSolo && !soloPath.empty())
-        startSolo(false);
+    discoverSolo();
     if (fs::exists(root / L"session.bin"))
         web.push([] {
             spotify.restore();

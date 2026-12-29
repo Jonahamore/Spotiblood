@@ -34,7 +34,12 @@ void snapshot(W name, Page p, int w = 1260, int h = 782, float scale = 1) {
 void snapshots() {
     snapshot(L"home", Home);
     snapshot(L"compact", Home, 924, 645);
+    soloPath = L"soloist.exe";
+    preferPC = true;
     snapshot(L"settings", Settings);
+    snapshot(L"small-settings", Settings, 924, 645);
+    soloPath.clear();
+    preferPC = false;
     snapshot(L"eq", Equalizer, 1050, 680, 1.25f);
     snapshot(L"login", Login, 960, 680);
     for (int i = 0; i < 10000; i++)
@@ -64,7 +69,9 @@ int benchmark() {
     return 0;
 }
 int tests(W args) {
-    ofstream out(root / (args == L"--test" ? L"tests.txt" : L"net-tests.txt"));
+    ofstream out(root / (args == L"--test"        ? L"tests.txt"
+                         : args == L"--test-solo" ? L"solo-tests.txt"
+                                                  : L"net-tests.txt"));
     int failures = 0;
     auto test = [&](bool ok, S what) {
         out << (ok ? "PASS " : "FAIL ") << what << endl;
@@ -76,6 +83,35 @@ int tests(W args) {
         ofstream(root / L"network.txt") << a.status;
         return a.status == 401 ? 0 : 1;
     }
+    if (args == L"--test-solo") {
+        SoloSocket ws;
+        test(ws.logged && !ws.active, "read local Soloist status");
+        ws.sendCommand("activate");
+        singlePlay(ws, J{{"uris", J::array({"spotify:track:test"})}});
+        soloControl(ws, "pause");
+        soloControl(ws, "seek?position_ms=45000");
+        soloControl(ws, "volume?volume_percent=47");
+        soloControl(ws, "repeat?state=context");
+        return failures;
+    }
+    PWSTR localDir = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &localDir))) {
+        fs::path candidate = fs::path(localDir) / L"Spotiblood" / L"Soloist" / L"soloist.exe";
+        CoTaskMemFree(localDir);
+        std::error_code ec;
+        if (fs::is_regular_file(candidate, ec))
+            test(signedSoloist(candidate.wstring()), "Windows trust and Spotify AB publisher");
+    }
+    test(
+        pcDevice(J::parse(
+            R"({"devices":[{"name":"Phone","id":"phone","is_active":true},{"name":"Spotiblood","id":"pc","is_active":false}]})")) ==
+            L"pc",
+        "PC beats active phone");
+    test(pcDevice(J::parse(R"({"devices":[{"name":"Phone","id":"phone"}]})")).empty(),
+         "do not fall back to phone");
+    test(firstUri(J::parse(R"({"offset":{"uri":"spotify:track:selected"}})")) == "spotify:track:selected",
+         "playlist fallback plays selected row");
+    test(playbackPath("play", L"pc") == "me/player/play?device_id=pc", "explicit local device target");
     auto tags = readLrc("[00:01.25][00:05.8]test");
     test(tags.size() == 2 && tags.front().first == 1250 && tags.back().first == 5800, "local LRC timestamps");
     test(challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") ==
@@ -264,6 +300,9 @@ int smoke() {
         if (path.starts_with("search?"))
             return J::parse(
                 R"({"tracks":{"items":[{"uri":"spotify:track:1","name":"Example","duration_ms":3000}]}})");
+        if (path.starts_with("me/player?additional_types="))
+            return J::parse(
+                R"({"device":{"name":"Phone","id":"phone"},"is_playing":true,"item":{"uri":"spotify:track:2"}})");
         if (path == "me/player/devices")
             return J::parse(
                 R"({"devices":[{"name":"Spotiblood","id":"test","type":"Computer","is_active":true}]})");
@@ -284,6 +323,16 @@ int smoke() {
     playRows(rows, 0);
     test(wait(3000, [&] { return played.load(); }) && remote && current.cloud(),
          "Spotify play request (fixture)");
+    selectOutput(true);
+    soloState = SoloState::Ready;
+    chosen = L"test";
+    poll();
+    test(wait(3000, [] { return !fetching; }) && chosen == L"test" && current.id.empty(),
+         "phone state cannot steal PC playback");
+    save();
+    preferPC = false;
+    restore();
+    test(preferPC, "restore PC preference");
     DestroyWindow(wnd);
     return failures;
 }

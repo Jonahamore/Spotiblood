@@ -74,6 +74,7 @@ void save() {
               {"preset", preset},
               {"client", utf(clientId)},
               {"solo", utf(soloPath)},
+              {"pc", preferPC},
               {"auto", autoSolo}};
     writeFile(root / L"state.json", data.dump(-1, ' ', false, J::error_handler_t::replace));
 }
@@ -95,6 +96,7 @@ void restore() {
         clientId = field(j, "client");
         soloPath = field(j, "solo");
         autoSolo = j.value("auto", false);
+        preferPC = j.value("pc", autoSolo);
     } catch (...) {
         tell(L"Часть настроек не удалось прочитать");
     }
@@ -196,7 +198,14 @@ void pick(bool folder = true, bool solo = false) {
             tell(L"Выбери официальный soloist.exe");
             return;
         }
+        if (!signedSoloist(paths[0])) {
+            tell(L"У файла нет проверенной подписи Spotify AB");
+            return;
+        }
+        stopSolo();
         soloPath = paths[0];
+        preferPC = true;
+        soloStatus = L"Плеер найден. Введи ключ или запусти с сохранённым ключом.";
         autoSolo = false;
         save();
         refresh();
@@ -232,16 +241,31 @@ void call(S path, W verb = L"GET", J body = {}, Callback done = {}, function<voi
         }
     });
 }
+#include "routing.h"
 void poll() {
+    if (preferPC && soloState != SoloState::Ready) {
+        nextPoll = GetTickCount64() + 2000;
+        return;
+    }
+    auto serial = playSerial.load();
     if (!online || fetching || (!remote && !current.id.empty() && !paused))
         return;
     fetching = true;
     nextPoll = GetTickCount64() + 30000;
     call(
         "me/player?additional_types=track%2Cepisode", L"GET", {},
-        [](J j) {
+        [serial](J j) {
             fetching = false;
+            if (serial != playSerial)
+                return;
             auto &d = get(j, "device");
+            if (preferPC && (str(d, "name") != "Spotiblood" || (!chosen.empty() && field(d, "id") != chosen))) {
+                if (remote)
+                    running = false;
+                nextPoll = GetTickCount64() + 15000;
+                refresh();
+                return;
+            }
             device = field(d, "name");
             if (!field(d, "id").empty())
                 chosen = field(d, "id");
@@ -267,10 +291,12 @@ void poll() {
             tell(s);
         });
 }
-void command(S action, W verb = L"PUT", J body = {}) {
-    S path = "me/player/" + action;
-    if (!chosen.empty())
-        path += (path.find('?') == S::npos ? "?" : "&") + S("device_id=") + enc(chosen);
+void command(S action, W verb, J body) {
+    if (preferPC) {
+        pcCommand(action, move(body));
+        return;
+    }
+    S path = playbackPath(action, chosen);
     call(
         path, verb, move(body), [](J) { nextPoll = GetTickCount64() + 650; },
         [](W msg) {
@@ -299,6 +325,10 @@ void connected() {
             profile = field(j, "display_name");
         refresh();
     });
+    if (showSetup) {
+        showSetup = false;
+        go({Settings});
+    }
     syncLists();
     poll();
     call("me/player/recently-played?limit=20", L"GET", {}, [](J j) {
@@ -355,6 +385,11 @@ void signIn() {
     });
 }
 void logout() {
+    if (soloProcess)
+        stopSolo();
+    autoSolo = false;
+    selectOutput(preferPC);
+    save();
     ++account;
     ++authId;
     online = waiting = fetching = false;
@@ -572,6 +607,7 @@ bool playing() {
     return remote ? running : !paused;
 }
 void startLocal() {
+    hasDelayedPlay = false;
     if (remote && running)
         command("pause");
     remote = running = false;
@@ -658,6 +694,11 @@ void playRows(const List &v, int i) {
     }
     if (!online) {
         go({Login});
+        return;
+    }
+    if (preferPC && !soloProcess) {
+        go({Settings});
+        tell(L"Подключи звук на этом ПК или выбери другое устройство");
         return;
     }
     J body;
