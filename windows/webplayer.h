@@ -25,7 +25,7 @@ struct SDKSession {
         controls.clear();
         return reply;
     }
-    bool diagnostic = false, initialized = false;
+    bool diagnostic = false, initialized = false, windowed = false;
     HANDLE process = nullptr, job = nullptr;
     DWORD pid = 0;
     ULONGLONG since = GetTickCount64();
@@ -218,8 +218,10 @@ void stopBrowser() {
     if (!s)
         return;
     s->live = false;
-    if (HWND h = sdkWindow(s))
-        PostMessageW(h, WM_CLOSE, 0, 0);
+    if (s->windowed) {
+        if (HWND h = sdkWindow(s))
+            PostMessageW(h, WM_CLOSE, 0, 0);
+    }
     if (s->process) {
         WaitForSingleObject(s->process, 450);
         CloseHandle(s->process);
@@ -230,7 +232,7 @@ void stopBrowser() {
         s->job = nullptr;
     }
 }
-void launchBrowser(int vol, bool diagnostic = false) {
+void launchBrowser(int vol, bool diagnostic = false, bool windowed = false) {
     if (engine)
         return;
     auto browser = findBrowser();
@@ -242,6 +244,7 @@ void launchBrowser(int vol, bool diagnostic = false) {
         throw W(L"Недоступна сеть Windows");
     auto s = make_shared<SDKSession>();
     s->diagnostic = diagnostic;
+    s->windowed = windowed;
     s->volume = vol;
     s->bootstrap = nonce();
     s->secret = nonce();
@@ -260,11 +263,12 @@ void launchBrowser(int vol, bool diagnostic = false) {
                 L"\" "
                 L"--no-first-run --no-default-browser-check --disable-background-mode --disable-extensions "
                 L"--disable-background-timer-throttling --window-size=450,365 "
-                L"--autoplay-policy=no-user-gesture-required --app=http://" +
-                wide(s->host) + L"/#" + wide(s->bootstrap);
+                L"--autoplay-policy=no-user-gesture-required " +
+                (windowed ? L"--app=http://" : L"--headless=new http://") + wide(s->host) + L"/#" +
+                wide(s->bootstrap);
     STARTUPINFOW si{sizeof si};
     si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = diagnostic ? SW_SHOWMINNOACTIVE : SW_SHOWNOACTIVATE;
+    si.wShowWindow = windowed ? SW_SHOWNOACTIVATE : SW_HIDE;
     PROCESS_INFORMATION pi{};
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;

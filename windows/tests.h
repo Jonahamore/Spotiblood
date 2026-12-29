@@ -244,6 +244,7 @@ int testBrowser() {
     ofstream out(root / L"browser.txt");
     launchBrowser(0, true);
     out << "Isolated browser launched" << endl;
+    bool popped = false;
     auto end = GetTickCount64() + 25000;
     while (!sdkDiagnostic && GetTickCount64() < end) {
         MSG m;
@@ -253,13 +254,16 @@ int testBrowser() {
         }
         if (!engine)
             break;
+        if (auto h = sdkWindow(engine); h && IsWindowVisible(h))
+            popped = true;
         Sleep(18);
     }
-    out << "SDK and EME " << sdkDiagnostic << endl;
+    out << "SDK, EME and audio clock " << sdkDiagnostic << endl;
+    out << "Visible window " << popped << endl;
     out << "Status " << utf(note) << endl;
     stopBrowser();
     DestroyWindow(wnd);
-    return sdkDiagnostic == 1 ? 0 : 1;
+    return sdkDiagnostic == 1 && !popped ? 0 : 1;
 }
 int smoke() {
     ofstream out(root / L"smoke.txt");
@@ -390,7 +394,11 @@ int smoke() {
     sdkEvent("state/1/1/0/3000");
     sdkEvent("state/1/1/0/3000");
     test(!running && positionMs == 0, "loading or stalled SDK leaves the clock stopped");
+    sdkTick(GetTickCount64() + 9000);
+    test(sdkGesture && sdkHidden && engine->sync().at("commands").empty(),
+         "slow startup only offers manual window");
     sdkEvent("state/1/1/800/3000");
+    test(!sdkGesture && sdkHidden, "successful background audio clears manual prompt");
     test(running && positionMs == 800, "SDK progress starts playback");
     toggle();
     test(!running && engine->sync().at("commands").back() == "pause", "pause via SDK");

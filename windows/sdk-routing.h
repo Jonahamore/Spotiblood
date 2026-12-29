@@ -22,8 +22,11 @@ void sdkInfo(W text) {
 }
 void sdkShow(bool enable) {
     sdkGesture = enable;
-    if (engine)
-        engine->enqueue(enable ? "activate" : "hide-button");
+    if (!engine || !engine->windowed) {
+        sdkHidden = true;
+        return;
+    }
+    engine->enqueue(enable ? "activate" : "hide-button");
     if (auto h = sdkWindow(engine)) {
         ShowWindowAsync(h, enable ? SW_RESTORE : SW_HIDE);
         if (enable)
@@ -76,11 +79,12 @@ void sdkFail(W msg) {
         running = false;
     tell(msg);
 }
-void startSDK() {
+void startSDK(bool windowed = false) {
     if (!useSDK || engine || !online || !streamPermission)
         return;
     try {
-        launchBrowser(rVolume);
+        launchBrowser(rVolume, false, windowed);
+        sdkHidden = !windowed;
         sdkInfo(L"Подключаю Spotify к этому компьютеру…");
         tell(sdkStatus);
     } catch (W e) {
@@ -129,6 +133,8 @@ void sdkCommand(S action, W verb, J body) {
         ++playSerial;
         remote = true;
         sdkPaused = false;
+        if (!engine->windowed)
+            sdkGesture = false;
         sdkRequested = GetTickCount64();
         sdkProgress = 0;
         sdkPos = -1;
@@ -145,7 +151,7 @@ void sdkCommand(S action, W verb, J body) {
         sdkRequested = sdkProgress = 0;
         running = false;
         sdkPaused = true;
-        if (!sdkHidden)
+        if (!sdkHidden || sdkGesture)
             sdkShow(false);
         sdkInfo(L"На паузе");
     }
@@ -197,7 +203,7 @@ void sdkEvent(S path) {
         device = L"Spotiblood";
         chosen = sdkDevice;
         sdkInfo(L"Готово. Этот компьютер подключён к Spotify.");
-        if (!sdkWaiting)
+        if (!sdkWaiting && !engine->windowed)
             sdkShow(false);
         note.clear();
         if (sdkWaiting) {
@@ -212,7 +218,8 @@ void sdkEvent(S path) {
         if (remote)
             running = false;
         sdkShow(true);
-        sdkInfo(L"Нажми «Включить звук» в окне плеера");
+        sdkInfo(engine->windowed ? L"Нажми «Включить звук» в окне плеера"
+                                 : L"Нужно разрешение. Открой «Настройки» → «Запуск с окном».");
         tell(sdkStatus);
         return;
     }
@@ -251,7 +258,7 @@ void sdkEvent(S path) {
         sdkResetMotion();
         sdkInfo(L"Spotify не смог воспроизвести трек. Выбери другой или повтори запуск.");
         tell(sdkStatus);
-        if (!sdkHidden)
+        if (!sdkHidden || sdkGesture)
             sdkShow(false);
         return;
     }
@@ -303,7 +310,7 @@ void sdkEvent(S path) {
             sdkRequested = 0;
             sdkExpected.clear();
             running = true;
-            if (!sdkHidden)
+            if (!sdkHidden || sdkGesture)
                 sdkShow(false);
             sdkInfo(L"Играет на этом компьютере.");
         } else if (phase != 1 || sdkPaused) {
@@ -340,8 +347,8 @@ void sdkTick(ULONGLONG now) {
     if (remote && !sdkGesture && sdkRequested && now >= sdkRequested + 8500) {
         running = false;
         sdkShow(true);
-        sdkInfo(L"Звук не запустился. Нажми «Включить звук» в окне плеера.");
+        sdkInfo(engine->windowed ? L"Звук не запустился. Нажми «Включить звук» в окне плеера."
+                                 : L"Звук задерживается. Попробуй «Настройки» → «Запуск с окном».");
         tell(sdkStatus);
     }
-    // The browser must become visible before Chrome can start media.
 }

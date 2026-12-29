@@ -569,12 +569,12 @@ int run(HINSTANCE inst, W args) {
         snapshots();
         return 0;
     }
+    if (args == L"--test-browser")
+        return testBrowser();
     ShowWindow(h, testing ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL);
     if (!IsWindowVisible(h))
         ShowWindow(h, SW_SHOWNOACTIVATE);
     UpdateWindow(h);
-    if (args == L"--test-browser")
-        return testBrowser();
     if (args == L"--bench")
         return benchmark();
     if (args == L"--smoke")

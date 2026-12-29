@@ -90,7 +90,7 @@ struct Response {
 #include "transport.h"
 Response request(W host, W path, W method = L"GET", S body = {}, S token = {}, bool form = false) {
     static HINTERNET session =
-        WinHttpOpen(L"Spotiblood-Windows/0.3.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+        WinHttpOpen(L"Spotiblood-Windows/0.3.2", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
     Internet c{WinHttpConnect(session, host.c_str(), 443, 0)};
     Internet r{WinHttpOpenRequest(c.h, method.c_str(), path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                   WINHTTP_DEFAULT_ACCEPT_TYPES,

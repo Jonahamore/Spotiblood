@@ -85,8 +85,18 @@ async function init(){
  const init=JSON.parse(await send('init'));session=init.session;
  if(init.diagnostic){
   try{
-   await navigator.requestMediaKeySystemAccess('com.widevine.alpha',[{initDataTypes:['cenc'],audioCapabilities:[{contentType:'audio/mp4; codecs="mp4a.40.2"'}]}]);
-   if(typeof Spotify.Player!=='function') throw Error();
+   const access=await navigator.requestMediaKeySystemAccess('com.widevine.alpha',[{initDataTypes:['cenc'],audioCapabilities:[{contentType:'audio/mp4; codecs="mp4a.40.2"'}]}]);
+   await access.createMediaKeys();
+   if(typeof Spotify.Player!=='function'||document.visibilityState!=='visible')throw Error();
+   // Validate the background audio path without playing a song or changing system volume.
+   const context=new AudioContext();
+   await context.resume();
+   const source=context.createBufferSource();
+   source.buffer=context.createBuffer(1,context.sampleRate*4,context.sampleRate);
+   source.connect(context.destination);source.start();
+   await new Promise(resolve=>setTimeout(resolve,2500));
+   if(context.currentTime<1.5)throw Error();
+   await context.close();
    // Exercise SDK startup until the first token request. Never use an account in this check.
    player=new Spotify.Player({name:'Spotiblood Test',volume:0,getOAuthToken:()=>report('diagnostic-ok')});
    player.addListener('initialization_error',()=>report('diagnostic-error'));

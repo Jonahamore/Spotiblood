@@ -477,7 +477,25 @@ float settings(float y) {
         refresh();
     });
     y += 59;
-    text(L"Chrome или Edge запускается в отдельном профиле только для звука.", {L, y, C, 25}, 14, sub);
+    if (online && streamPermission && useSDK && (!engine || (sdkGesture && !engine->windowed))) {
+        button(
+            {L, y, 178, 34}, L"Запуск с окном",
+            [] {
+                bool retry = engine && sdkGesture && remote && current.cloud();
+                auto track = current.id;
+                shutdownSDK();
+                if (retry) {
+                    sdkPending = {{"uris", J::array({utf(track)})}, {"position_ms", max(0, positionMs.load())}};
+                    sdkWaiting = true;
+                }
+                startSDK(true);
+            },
+            grey, paper, 13);
+        text(L"Если браузер запросит разрешение на звук.", {L + 191, y, C - 191, 34}, 13, sub);
+    } else
+        text(engine && engine->windowed ? L"Запуск с окном включён до остановки модуля."
+                                        : L"Chrome или Edge работает в фоне без окна.",
+             {L, y, C, 25}, 14, sub);
     y += 55;
     if (advancedAudio) {
         text(L"Spotify Soloist", {L, y, C, 35}, 24, paper, 800);
