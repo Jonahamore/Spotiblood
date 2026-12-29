@@ -24,7 +24,7 @@ button {border:none;background:#e21735;color:white;border-radius:24px;font:bold 
 const bootstrap=location.hash.slice(1);
 history.replaceState(null,'','/');
 const statusText=document.getElementById('msg'),start=document.getElementById('start');
-let player, session='',lastVolume=-1, first=true, active=false, timer;
+let player,session='',lastVolume=-1,active=false,timer,sampling=false,previous='',heartbeat=0;
 async function send(path){
  const r=await fetch('/'+path,{method:'POST',headers:{'X-Spotiblood':session||bootstrap},cache:'no-store',credentials:'omit',redirect:'error'});
  if(!r.ok)throw Error('Local player disconnected');
@@ -32,12 +32,54 @@ async function send(path){
 }
 function report(event){send(event).catch(()=>{});}
 function fail(event,txt){statusText.textContent=txt;report(event);}
-function volume(n){if(n!==lastVolume&&n>=0&&n<=100){lastVolume=n;player.setVolume(n/100).catch(()=>{lastVolume=-1})}}
+function volume(n){
+ if(n!==lastVolume&&n>=0&&n<=100){
+  lastVolume=n;player.setVolume(n/100).catch(()=>{lastVolume=-1});
+ }
+}
+function publish(s){
+ if(!active)return;
+ const t=s?.track_window?.current_track;
+ const id=t?.id||t?.uri?.split(':').pop();
+ if(!id){if(previous!=='idle'){previous='idle';report('idle')}return}
+ const phase=s.loading?2:s.paused?0:1;
+ const message='state/'+encodeURIComponent(id)+'/'+phase+'/'+Math.floor(s.position)+'/'+Math.floor(s.duration);
+ if(message!==previous||Date.now()-heartbeat>2000){
+  previous=message;heartbeat=Date.now();report(message);
+ }
+}
+async function sample(){
+ if(sampling||!active)return;
+ sampling=true;
+ try{publish(await player.getCurrentState())}catch{}finally{sampling=false}
+}
+async function control(cmd){
+ if(cmd==='activate'){
+  start.hidden=false;
+  statusText.textContent='Нажми кнопку, чтобы разрешить звук в браузере.';
+  return;
+ }
+ if(cmd==='hide-button'){start.hidden=true;return}
+ try{
+  if(cmd==='resume')await player.resume();
+  else if(cmd==='pause')await player.pause();
+  else if(cmd==='next')await player.nextTrack();
+  else if(cmd==='previous')await player.previousTrack();
+  else if(cmd.startsWith('seek?position_ms='))await player.seek(Number(cmd.split('=')[1]));
+  await sample();
+ }catch{report('control-error/'+cmd.split('?')[0])}
+}
+let lastSample=0;
 async function sync(){
- try{const value=await send('sync');if(value==='end'){player.disconnect();window.close();return}
- if(active)volume(Number(value));
+ try{
+  const data=JSON.parse(await send('sync'));
+  if(active){
+   volume(data.volume);
+   for(const cmd of data.commands)await control(cmd);
+   if(Date.now()-lastSample>=480){lastSample=Date.now();sample()}
+  }
  }catch{player.disconnect();window.close();return}
- timer=setTimeout(sync,900);
+ timer=setTimeout(sync,active?165:400);
 }
 async function init(){
  const init=JSON.parse(await send('init'));session=init.session;
@@ -53,7 +95,7 @@ async function init(){
   }catch{await send('diagnostic-error')}
   return;
  }
- lastVolume=init.volume;
+ lastVolume=-1;
  player=new Spotify.Player({name:'Spotiblood',volume:init.volume/100,enableMediaSession:false,
   getOAuthToken:async cb=>{
    try{const token=await send('token');if(!token)throw Error();cb(token)}
@@ -61,7 +103,7 @@ async function init(){
   }
  });
  player.addListener('ready',({device_id})=>{
-  active=true;statusText.textContent='Звук подключён. Вернись в Spotiblood.';
+  active=true;statusText.textContent='Spotify подключён. Жду начала воспроизведения…';
   report('ready/'+encodeURIComponent(device_id));
  });
  player.addListener('not_ready',()=>{active=false;report('offline')});
@@ -73,14 +115,15 @@ async function init(){
   start.hidden=false;statusText.textContent='Разреши браузеру воспроизводить музыку на этом ПК.';report('gesture');
  });
  start.onclick=async()=>{
-  try{await player.activateElement();await player.resume();start.hidden=true;report('activated')}
+  try{
+   await player.activateElement();
+   const state=await player.getCurrentState();
+   if(state)await player.resume();
+   start.hidden=true;report('activated');sample();
+  }
   catch{report('gesture')}
  };
- player.addListener('player_state_changed',s=>{
-  if(!s||!s.track_window||!s.track_window.current_track)return;
-  const id=s.track_window.current_track.id;if(!id)return;
-  report('state/'+encodeURIComponent(id)+'/'+(s.paused?'0':'1')+'/'+Math.floor(s.position)+'/'+Math.floor(s.duration));
- });
+ player.addListener('player_state_changed',publish);
  window.addEventListener('pagehide',()=>{clearTimeout(timer);player.disconnect()});
  sync();
  const ok=await player.connect();if(!ok&&!active)report('offline');

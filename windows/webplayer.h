@@ -8,6 +8,23 @@ struct SDKSession {
     S host, bootstrap, secret;
     atomic<bool> live{true};
     atomic<int> volume{60};
+    mutex controlLock;
+    deque<S> controls;
+    void enqueue(S cmd) {
+        lock_guard lock(controlLock);
+        if (cmd == "pause" || cmd == "resume")
+            erase_if(controls, [](const S &q) { return q == "pause" || q == "resume"; });
+        if (cmd.starts_with("seek?"))
+            erase_if(controls, [](const S &q) { return q.starts_with("seek?"); });
+        if (controls.size() < 32)
+            controls.push_back(move(cmd));
+    }
+    J sync() {
+        lock_guard lock(controlLock);
+        J reply = {{"volume", volume.load()}, {"commands", controls}};
+        controls.clear();
+        return reply;
+    }
     bool diagnostic = false, initialized = false;
     HANDLE process = nullptr, job = nullptr;
     DWORD pid = 0;
@@ -109,7 +126,7 @@ void requestSDK(const SDK &s, Socket &peer) {
         return;
     }
     if (path == "sync") {
-        replyHttp(sock, 200, to_string(s->volume.load()));
+        replyHttp(sock, 200, s->sync().dump());
         return;
     }
     if (path == "token") {
@@ -242,11 +259,12 @@ void launchBrowser(int vol, bool diagnostic = false) {
     W command = L"\"" + browser + L"\" --user-data-dir=\"" + (root / L"PlaybackProfile").wstring() +
                 L"\" "
                 L"--no-first-run --no-default-browser-check --disable-background-mode --disable-extensions "
-                L"--window-size=450,345 --autoplay-policy=no-user-gesture-required --app=http://" +
+                L"--disable-background-timer-throttling --window-size=450,365 "
+                L"--autoplay-policy=no-user-gesture-required --app=http://" +
                 wide(s->host) + L"/#" + wide(s->bootstrap);
     STARTUPINFOW si{sizeof si};
     si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_SHOWMINNOACTIVE;
+    si.wShowWindow = diagnostic ? SW_SHOWMINNOACTIVE : SW_SHOWNOACTIVATE;
     PROCESS_INFORMATION pi{};
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;

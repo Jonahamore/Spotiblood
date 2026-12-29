@@ -225,7 +225,7 @@ void tick() {
     }
     soloTick(now);
     sdkTick(now);
-    if (remote && running) {
+    if (remote && running && !useSDK) {
         int ms = positionMs + (int)(now - lastTick);
         lastTick = now;
         if (lengthMs && ms >= lengthMs && positionMs < lengthMs)

@@ -90,7 +90,7 @@ struct Response {
 #include "transport.h"
 Response request(W host, W path, W method = L"GET", S body = {}, S token = {}, bool form = false) {
     static HINTERNET session =
-        WinHttpOpen(L"Spotiblood-Windows/0.3", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+        WinHttpOpen(L"Spotiblood-Windows/0.3.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
     Internet c{WinHttpConnect(session, host.c_str(), 443, 0)};
     Internet r{WinHttpOpenRequest(c.h, method.c_str(), path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                   WINHTTP_DEFAULT_ACCEPT_TYPES,
@@ -286,6 +286,18 @@ S spotifyResource(W raw) {
             return type + "s/" + id;
     return {};
 }
+// Player writes have no return value. A successful HTTP status is the acknowledgement.
+// Personal Web API also returns 200 with a non-JSON payload for some controls.
+J decodeReply(const Response &r, const S &path, const W &verb) {
+    if (r.status == 204 || r.status == 205 || r.data.find_first_not_of(" \t\r\n") == S::npos)
+        return {};
+    if (verb != L"GET" && (path == "me/player" || path.starts_with("me/player/")))
+        return {};
+    J data = J::parse(r.data, nullptr, false);
+    if (data.is_discarded())
+        throw W(L"Spotify вернул нечитаемые данные · HTTP ") + to_wstring(r.status);
+    return data;
+}
 struct Spotify {
     function<J(S, W, J)> fixture;
     S client, token, renew;
@@ -351,7 +363,7 @@ struct Spotify {
                 throw W(L"Spotify запретил действие. Проверь Premium и права доступа.");
             if (r.status < 200 || r.status >= 300)
                 throw W(L"Запрос отклонён Spotify · ") + to_wstring(r.status);
-            return r.data.empty() ? J() : J::parse(r.data);
+            return decodeReply(r, path, method);
         }
         throw W(L"Повтори вход в Spotify");
     }

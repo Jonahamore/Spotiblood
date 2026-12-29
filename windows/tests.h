@@ -118,6 +118,17 @@ int tests(W args) {
     test(firstUri(J::parse(R"({"offset":{"uri":"spotify:track:selected"}})")) == "spotify:track:selected",
          "playlist fallback plays selected row");
     test(playbackPath("play", L"pc") == "me/player/play?device_id=pc", "explicit local device target");
+    test(decodeReply({200, S(27, 'x')}, "me/player/pause?device_id=pc", L"PUT").is_null() &&
+             decodeReply({200, "Accepted"}, "me/player/next", L"POST").is_null() &&
+             decodeReply({204, {}}, "me/player/play", L"PUT").is_null(),
+         "successful player writes require no JSON");
+    bool invalid = false;
+    try {
+        decodeReply({200, "broken"}, "me/player", L"GET");
+    } catch (W) {
+        invalid = true;
+    }
+    test(invalid, "malformed GET still rejected");
     auto tags = readLrc("[00:01.25][00:05.8]test");
     test(tags.size() == 2 && tags.front().first == 1250 && tags.back().first == 5800, "local LRC timestamps");
     test(challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") ==
@@ -373,13 +384,29 @@ int smoke() {
     sdkEvent("ready/invalid/");
     test(sdkWaiting && sdkDevice.empty(), "invalid SDK device ignored");
     sdkEvent("ready/sdk-device");
-    test(wait(3000, [&] { return sdkPlayed.load(); }) && !sdkWaiting && running && chosen == L"sdk-device",
+    test(wait(3000, [&] { return sdkPlayed.load(); }) && !sdkWaiting && !running && chosen == L"sdk-device",
          "selected song routed to Web Playback device");
+    sdkEvent("state/1/2/0/3000");
+    sdkEvent("state/1/1/0/3000");
+    sdkEvent("state/1/1/0/3000");
+    test(!running && positionMs == 0, "loading or stalled SDK leaves the clock stopped");
+    sdkEvent("state/1/1/800/3000");
+    test(running && positionMs == 800, "SDK progress starts playback");
+    toggle();
+    test(!running && engine->sync().at("commands").back() == "pause", "pause via SDK");
     sdkEvent("state/1/0/1400/3000");
     test(!running && positionMs == 1400, "Web Playback paused position");
     poll();
     test(wait(3000, [] { return !fetching; }) && chosen == L"sdk-device" && current.id == L"spotify:track:1",
          "ignore phone while browser is selected");
+    toggle();
+    test(!running && engine->sync().at("commands").back() == "resume", "resume waits for SDK progress");
+    sdkEvent("state/1/1/1450/3000");
+    sdkEvent("state/1/1/1900/3000");
+    sdkTick(GetTickCount64() + 5000);
+    test(!running && positionMs == 1900, "stale clock stops when SDK is silent");
+    skip(1);
+    test(engine->sync().at("commands").back() == "next", "skip via SDK");
     shutdownSDK();
     DestroyWindow(wnd);
     return failures;

@@ -298,14 +298,19 @@ void poll() {
             bool playing = j.is_object() && j.value("is_playing", false);
             if ((remote || current.id.empty()) && get(j, "item").is_object()) {
                 remote = true;
-                current = parseItem(get(j, "item"));
-                lengthMs = current.ms;
-                positionMs = num(j, "progress_ms");
-                running = playing;
-                lastTick = GetTickCount64();
+                auto item = parseItem(get(j, "item"));
+                if (!useSDK) {
+                    current = move(item);
+                    lengthMs = current.ms;
+                    positionMs = num(j, "progress_ms");
+                    running = playing;
+                    lastTick = GetTickCount64();
+                } else if (!sdkTrack.empty() && (item.id == L"spotify:track:" + sdkTrack ||
+                                                 item.id == L"spotify:episode:" + sdkTrack))
+                    current = move(item);
                 rShuffle = j.value("shuffle_state", false);
                 rRepeat = str(j, "repeat_state") == "track" ? 2 : str(j, "repeat_state") == "context" ? 1 : 0;
-            } else if (remote && !playing)
+            } else if (!useSDK && remote && !playing)
                 running = false;
             nextPoll = GetTickCount64() + (running ? 16000 : 60000);
             refresh();
@@ -660,7 +665,7 @@ void startLocal() {
     hasDelayedPlay = false;
     sdkWaiting = false;
     sdkPending = {};
-    if (remote && running)
+    if (remote && (running || (useSDK && sdkRequested)))
         command("pause");
     remote = running = false;
     current = line.now.t;
@@ -769,7 +774,7 @@ void playRows(const List &v, int i) {
         paused = true;
     }
     remote = true;
-    running = true;
+    running = !useSDK;
     current = t;
     positionMs = 0;
     lengthMs = t.ms;
@@ -802,9 +807,13 @@ void toggle() {
         return;
     }
     if (remote) {
-        running = !running;
-        lastTick = GetTickCount64();
-        command(running ? "play" : "pause");
+        if (useSDK)
+            command((running || sdkRequested) ? "pause" : "play");
+        else {
+            running = !running;
+            lastTick = GetTickCount64();
+            command(running ? "play" : "pause");
+        }
     } else if (paused && positionMs == 0)
         playFile(current);
     else

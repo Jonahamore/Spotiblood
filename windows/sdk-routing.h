@@ -4,7 +4,46 @@ W sdkDevice;
 J sdkPending;
 bool sdkWaiting = false, sdkGesture = false;
 int sdkDiagnostic = 0;
+ULONGLONG sdkRequested = 0, sdkProgress = 0;
+W sdkTrack, sdkExpected;
+int sdkPos = -1;
+bool sdkPaused = false, sdkHidden = false;
+J sdkLastPlay;
+void sdkInfo(W text) {
+    if (sdkStatus == text)
+        return;
+    sdkStatus = move(text);
+    // A single local status line. Never include account, track or session data.
+    try {
+        writeFile(root / L"audio-status.txt", utf(sdkStatus));
+    } catch (...) {
+    }
+    refresh();
+}
+void sdkShow(bool enable) {
+    sdkGesture = enable;
+    if (engine)
+        engine->enqueue(enable ? "activate" : "hide-button");
+    if (auto h = sdkWindow(engine)) {
+        ShowWindowAsync(h, enable ? SW_RESTORE : SW_HIDE);
+        if (enable)
+            SetForegroundWindow(h);
+    }
+    sdkHidden = !enable;
+}
+void sdkResetMotion() {
+    sdkPos = -1;
+    sdkRequested = sdkProgress = 0;
+    sdkTrack.clear();
+    sdkExpected.clear();
+    sdkPaused = false;
+    if (remote)
+        running = false;
+}
 void shutdownSDK() {
+    sdkResetMotion();
+    sdkHidden = false;
+    sdkLastPlay = {};
     stopBrowser();
     sdkDevice.clear();
     sdkPending = {};
@@ -32,7 +71,7 @@ void loginClick() {
 }
 void sdkFail(W msg) {
     shutdownSDK();
-    sdkStatus = msg;
+    sdkInfo(msg);
     if (remote)
         running = false;
     tell(msg);
@@ -42,7 +81,7 @@ void startSDK() {
         return;
     try {
         launchBrowser(rVolume);
-        sdkStatus = L"Подключаю Spotify к этому компьютеру…";
+        sdkInfo(L"Подключаю Spotify к этому компьютеру…");
         tell(sdkStatus);
     } catch (W e) {
         sdkFail(e);
@@ -64,6 +103,9 @@ void sdkCommand(S action, W verb, J body) {
             engine->volume = rVolume;
         return;
     }
+    if (action == "play" && body.is_null() && sdkTrack.empty() && current.cloud()) {
+        body = {{"uris", J::array({utf(current.id)})}, {"position_ms", max(0, positionMs.load())}};
+    }
     if (!engine || sdkDevice.empty()) {
         if (action == "pause") {
             sdkWaiting = false;
@@ -82,23 +124,50 @@ void sdkCommand(S action, W verb, J body) {
         return;
     }
     auto launch = engine;
-    auto id = sdkDevice;
-    if (action == "play") {
-        running = true;
-        lastTick = GetTickCount64();
+    bool hasTrack = !sdkTrack.empty();
+    if (action == "play" || action == "next" || action == "previous") {
+        ++playSerial;
         remote = true;
+        sdkPaused = false;
+        sdkRequested = GetTickCount64();
+        sdkProgress = 0;
+        sdkPos = -1;
+        running = false;
+        sdkExpected.clear();
+        if (action == "play" && !body.is_null()) {
+            sdkTrack.clear();
+            sdkExpected = wide(firstUri(body));
+            sdkLastPlay = body;
+        }
+        sdkInfo(L"Жду подтверждения воспроизведения от Spotify…");
+    } else if (action == "pause") {
+        ++playSerial;
+        sdkRequested = sdkProgress = 0;
+        running = false;
+        sdkPaused = true;
+        if (!sdkHidden)
+            sdkShow(false);
+        sdkInfo(L"На паузе");
     }
+    if (hasTrack && (action == "pause" || (action == "play" && body.is_null()) || action == "next" ||
+                     action == "previous" || action.starts_with("seek?position_ms="))) {
+        engine->enqueue(action == "play" ? "resume" : action);
+        return;
+    }
+    auto serial = playSerial.load();
     call(
-        playbackPath(action, id), verb, body,
-        [launch](J) {
-            if (launch == engine)
-                nextPoll = GetTickCount64() + 950;
+        playbackPath(action, sdkDevice), verb, body,
+        [launch, serial](J) {
+            if (launch == engine && serial == playSerial)
+                nextPoll = GetTickCount64() + 1250;
         },
-        [launch, action](W err) {
-            if (launch != engine)
+        [launch, serial, action](W err) {
+            if (launch != engine || serial != playSerial)
                 return;
-            if (action == "play")
-                running = false;
+            if (action == "play" || action == "next" || action == "previous") {
+                sdkResetMotion();
+                sdkInfo(err);
+            }
             if (err.starts_with(L"Выбери активное"))
                 sdkFail(L"Spotify потерял аудиомодуль. Нажми воспроизведение ещё раз.");
             else {
@@ -127,9 +196,9 @@ void sdkEvent(S path) {
         sdkDevice = wide(id);
         device = L"Spotiblood";
         chosen = sdkDevice;
-        sdkStatus = L"Готово. Этот компьютер подключён к Spotify.";
-        if (auto h = sdkWindow(engine))
-            ShowWindowAsync(h, SW_HIDE);
+        sdkInfo(L"Готово. Этот компьютер подключён к Spotify.");
+        if (!sdkWaiting)
+            sdkShow(false);
         note.clear();
         if (sdkWaiting) {
             sdkWaiting = false;
@@ -140,18 +209,21 @@ void sdkEvent(S path) {
         return;
     }
     if (path == "gesture") {
-        sdkGesture = true;
-        if (auto h = sdkWindow(engine)) {
-            ShowWindowAsync(h, SW_RESTORE);
-            SetForegroundWindow(h);
-        }
-        tell(L"Нажми «Включить звук» в окне плеера");
+        if (remote)
+            running = false;
+        sdkShow(true);
+        sdkInfo(L"Нажми «Включить звук» в окне плеера");
+        tell(sdkStatus);
         return;
     }
     if (path == "activated") {
         sdkGesture = false;
-        if (auto h = sdkWindow(engine))
-            ShowWindowAsync(h, SW_HIDE);
+        if (remote) {
+            sdkRequested = GetTickCount64();
+            sdkPaused = false;
+            if (!sdkLastPlay.is_null() && (sdkTrack.empty() || sdkPos == 0))
+                sdkCommand("play", L"PUT", sdkLastPlay);
+        }
         return;
     }
     if (path == "auth") {
@@ -176,25 +248,76 @@ void sdkEvent(S path) {
         return;
     }
     if (path == "playback") {
-        running = false;
-        tell(L"Spotify не смог воспроизвести этот трек.");
+        sdkResetMotion();
+        sdkInfo(L"Spotify не смог воспроизвести трек. Выбери другой или повтори запуск.");
+        tell(sdkStatus);
+        if (!sdkHidden)
+            sdkShow(false);
         return;
     }
-    if (path.starts_with("state/") && remote && !sdkDevice.empty()) {
+    if (path.starts_with("control-error/")) {
+        S action = path.substr(14);
+        if (action == "pause" || action == "resume" || action == "next" || action == "previous") {
+            if (action == "resume")
+                action = "play";
+            call(playbackPath(action, sdkDevice), action == "next" || action == "previous" ? L"POST" : L"PUT");
+        } else
+            tell(L"Не удалось перемотать трек");
+        return;
+    }
+    if (!remote || sdkDevice.empty())
+        return;
+    if (path == "idle") {
+        if (!sdkRequested) {
+            sdkResetMotion();
+            sdkInfo(L"Этот компьютер ждёт воспроизведения.");
+        }
+        return;
+    }
+    if (path.starts_with("state/")) {
         replace(path.begin(), path.end(), '/', ' ');
         istringstream input(path);
         S type, id;
-        int play, ms, len;
-        if (input >> type >> id >> play >> ms >> len && len > 0 && ms >= 0) {
-            if (current.id == L"spotify:track:" + wide(id) || current.id == L"spotify:episode:" + wide(id)) {
-                positionMs = min(len, ms);
-                lengthMs = len;
-                running = play == 1;
-                lastTick = GetTickCount64();
-            } else
-                nextPoll = GetTickCount64() + 500;
-            refresh();
+        int phase, ms, len;
+        if (!(input >> type >> id >> phase >> ms >> len) || phase < 0 || phase > 2 || len <= 0 || ms < 0 ||
+            ms > len)
+            return;
+        W key = wide(id);
+        auto matches = [&](const W &uri) {
+            return uri == L"spotify:track:" + key || uri == L"spotify:episode:" + key;
+        };
+        if (!sdkExpected.empty() && !matches(sdkExpected))
+            return;
+        const auto now = GetTickCount64();
+        bool same = sdkTrack == key;
+        if (!same) {
+            sdkTrack = key;
+            sdkPos = -1;
+            sdkProgress = 0;
+            running = false;
+            if (!matches(current.id))
+                nextPoll = now + 450;
         }
+        if (phase == 1 && sdkPos >= 0 && ms > sdkPos && !sdkPaused) {
+            sdkProgress = now;
+            sdkRequested = 0;
+            sdkExpected.clear();
+            running = true;
+            if (!sdkHidden)
+                sdkShow(false);
+            sdkInfo(L"Играет на этом компьютере.");
+        } else if (phase != 1 || sdkPaused) {
+            running = false;
+            sdkProgress = 0;
+            if (phase == 0 && !sdkRequested)
+                sdkInfo(L"На паузе");
+            if (phase == 2 && !sdkRequested && !sdkPaused)
+                sdkRequested = now;
+        }
+        sdkPos = ms;
+        lengthMs = len;
+        positionMs = ms;
+        refresh();
     }
 }
 void sdkTick(ULONGLONG now) {
@@ -208,7 +331,17 @@ void sdkTick(ULONGLONG now) {
         sdkFail(L"Spotify долго не отвечает. Проверь сеть и попробуй ещё раз.");
         return;
     }
-    if (!sdkGesture && now - engine->since < 6500)
-        if (auto h = sdkWindow(engine); h && IsWindowVisible(h))
-            ShowWindowAsync(h, SW_HIDE);
+    if (remote && running && sdkProgress && now >= sdkProgress + 4000) {
+        running = false;
+        sdkProgress = 0;
+        sdkRequested = now;
+        sdkInfo(L"Воспроизведение остановилось. Жду ответа плеера…");
+    }
+    if (remote && !sdkGesture && sdkRequested && now >= sdkRequested + 8500) {
+        running = false;
+        sdkShow(true);
+        sdkInfo(L"Звук не запустился. Нажми «Включить звук» в окне плеера.");
+        tell(sdkStatus);
+    }
+    // The browser must become visible before Chrome can start media.
 }
