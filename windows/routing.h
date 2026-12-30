@@ -8,6 +8,7 @@ atomic<unsigned> playSerial = 0;
 void command(S action, W verb = L"PUT", J body = {});
 void shutdownSDK();
 void selectOutput(bool pc) {
+    cancelMix();
     shutdownSDK();
     useSDK = false;
     preferPC = pc;

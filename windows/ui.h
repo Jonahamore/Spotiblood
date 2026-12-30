@@ -1,6 +1,5 @@
 #pragma once
 Box searchBox, inputBox, seekBox, volumeBox, bar;
-float eqY;
 int dragging = 0, seekPreview = 0;
 ULONGLONG lastMove = 0;
 void locateEdit(HWND h, Box b) {
@@ -12,11 +11,11 @@ void locateEdit(HWND h, Box b) {
         MoveWindow(h, x, y, w, height, TRUE);
 }
 void layout() {
-    side = clamp(floor(Wd * .208f), 244.f, 315.f);
+    side = clamp(floor(Wd * .18f), 233.f, 298.f);
     L = side + 36;
     R = Wd - 36;
     C = R - L;
-    bottom = Ht - 92;
+    bottom = Ht - 91;
     float sw = min(410.f, Wd - side - 391);
     searchBox = {side + 68, 10, sw, 44};
     inputBox = page.page == Login ? Box{L + 16, top + 287 - scroll, min(450.f, C) - 32, 23}
@@ -27,18 +26,24 @@ void layout() {
         locateEdit(nameEdit, {Wd / 2 - 171, Ht / 2 - 14, 340, 24});
 }
 void header() {
-    show(art(6), {15, 11, 41, 41});
-    text(L"Spotiblood", {60, 12, 120, 40}, 20, paper, 900);
-    hit({14, 10, 155, 44}, [] { go({Home}); });
+    show(art(dpi <= 1.25f ? 5 : 6), logoBox);
+    text(L"Spotiblood", {56, 10, 120, 40}, 19, paper, 800);
+    hit({57, 10, 102, 44}, [] {
+        if (page.page != Home)
+            go({Home});
+    });
+    hit(logoBox, logoClick, L"", openSoundFolder);
     tool(side - 55, 32, 0xe76b, [] { travel(false); }, L"Назад", history.empty() ? 0x646464 : paper, 16);
     tool(side - 20, 32, 0xe76c, [] { travel(true); }, L"Вперёд", future.empty() ? 0x646464 : paper, 16);
     float x = side + 35;
     Box home{x - 22, 10, 44, 44};
-    box(home, home.hot() ? 0x3b3b3b : 0x252525, 22);
+    box(home, 0x351822, 22, .6f);
+    liquid.polish(home, 22, .9f, motion.over(home));
     icon(0xe80f, x, 32, 21, page.page == Home ? paper : sub);
     hit(home, [] { go({Home}); }, L"Главная");
     Box b = searchBox;
-    box(b, grey, 22);
+    box(b, 0x21181b, 22);
+    liquid.polish(b, 22, .83f, motion.over(b), false);
     if ((GetFocus() == edit && page.page != Login) || b.hot())
         ring(b, b.hot() ? 0x777777 : paper, 22, 1.5f);
     icon(0xe721, b.x + 23, 32, 19);
@@ -91,10 +96,12 @@ void header() {
     }
 }
 void sidebar() {
-    box({8, top, side - 8, bottom - top}, panel, 9);
+    Box rail{10, top, side - 10, bottom - top};
+    shade(rail, 0x4c1727, 0x19131c, 21, false, .41f, .56f);
+    liquid.polish(rail, 21, .82f);
     icon(0xe8f1, 36, top + 31, 21, paper);
     text(L"Медиатека", {56, top + 10, side - 100, 40}, 17, paper, 700);
-    tool(side - 29, top + 31, 0xe710, addMenu, L"Добавить музыку или плейлист", sub, 17);
+    tool(side - 29, top + 31, 0xe710, addMenu, L"Создать плейлист Spotify", sub, 17);
     bounds = {8, top + 58, side - 8, bottom - top - 114};
     clip(bounds);
     float y = bounds.y - sideScroll;
@@ -103,20 +110,27 @@ void sidebar() {
         Box z{16, y, side - 24, a >= 0 || t.id.size() ? 56.f : 41.f};
         if (y + z.h >= bounds.y && y < bottom - 54) {
             bool active = page.page == p && page.item.name == t.name;
-            if (z.hot() || active)
-                box(z, z.hot() ? 0x342427 : 0x32191f, 6);
+            float focus = motion.over(z);
+            if (active || focus > 0) {
+                box(z, 0xff3051, 13, (active ? .15f : 0) + .1f * focus);
+                liquid.polish(z, 13, (active ? .46f : 0) + .36f * focus, focus);
+            }
             if (a >= 0 || t.id.size()) {
                 Box img{25, y + 8, 40, 40};
-                if (a >= 0)
-                    show(art(1 + a), img, 4);
-                else
+                if (a >= 0) {
+                    box(img, 0x482330, 12, .4f);
+                    liquid.polish(img, 12, .73f);
+                    icon(a == 0   ? 0xeb52
+                         : a == 1 ? 0xe90b
+                                  : 0xe823,
+                         img.x + 20, img.y + 20, 19, a == 0 ? accent : 0xe1cbd1);
+                } else
                     coverArt(t, img);
                 text(name, {77, y + 5, side - 96, 24}, 14, active ? accent : paper, 600);
-                W subtitle = p == Liked       ? L"Избранное"
-                             : p == Files     ? L"Локальные файлы"
-                             : p == Recent    ? L"История"
-                             : p == LocalList ? L"Плейлист на ПК"
-                                              : L"Spotify";
+                W subtitle = p == Liked    ? L"Избранное"
+                             : p == Queue  ? L"Дальше в Spotify"
+                             : p == Recent ? L"История"
+                                           : L"Spotify";
                 text(subtitle, {77, y + 28, side - 96, 20}, 12.5f, sub);
             } else {
                 icon(glyph, 43, y + 20, 18, active ? accent : sub);
@@ -132,34 +146,32 @@ void sidebar() {
         y += z.h + 2;
     };
     row(Liked, 0, 0);
-    row(Files, 1, 0);
     row(Recent, 2, 0);
-    box({26, y + 11, side - 44, 1}, 0x292929);
+    row(Queue, 1, 0);
+    box({26, y + 11, side - 44, 1}, 0x43282d);
     y += 23;
     row(Albums, -1, 0xe93c);
     row(Artists, -1, 0xe77b);
     row(Shows, -1, 0xe720);
-    box({26, y + 11, side - 44, 1}, 0x292929);
+    box({26, y + 11, side - 44, 1}, 0x43282d);
     y += 23;
     row(Playlists, -1, 0xe8fd);
-    for (auto &[name, v] : playlists)
-        row(LocalList, -1, 0, {L"list", name, L"", L"", v.empty() ? L"" : v[0].pic});
     for (auto &t : remoteLists)
         row(Collection, -1, 0, t);
-    if (playlists.empty() && remoteLists.empty()) {
+    if (remoteLists.empty()) {
         Box z{27, y + 8, side - 48, 34};
         text(L"+   Создать плейлист", z, 14, z.hot() ? paper : sub, 600);
-        hit(z, [] { createList(online); });
+        hit(z, [] { createList(); });
         y += 50;
     }
     sideEnd = max(0.f, y + sideScroll - bounds.y - bounds.h + 8);
     pop();
     bounds = {0, 0, Wd, Ht};
-    box({26, bottom - 54, side - 44, 1}, 0x292929);
+    box({26, bottom - 54, side - 44, 1}, 0x43282d);
     Box d{18, bottom - 49, side - 26, 44};
     if (d.hot())
         box(d, grey, 6);
-    icon(0xe772, 42, bottom - 27, 18, remote ? accent : sub);
+    icon(0xe7f8, 42, bottom - 27, 18, remote ? accent : sub);
     text(useSDK     ? L"Этот компьютер"
          : preferPC ? (soloState == SoloState::Ready ? L"Spotiblood · этот ПК" : L"Подключить звук")
          : remote && device.size() ? device
@@ -169,13 +181,31 @@ void sidebar() {
     hit(d, [] { go({Devices}); }, L"Устройства");
 }
 void footer() {
-    float y = bottom + 34, m = Wd / 2;
+    Box deck{10, bottom + 9, Wd - 20, Ht - bottom - 19};
+    shade(deck, 0x452834, 0x241922, 23, false, .44f, .65f);
+    glow(Wd * .46f, bottom + 45, Wd * .23f, 34, 0xf20f3b, .17f);
+    glow(Wd * .185f, bottom + 50, 138, 32, 0xc52344, .28f);
+    glow(Wd * .81f, bottom + 42, 110, 30, 0xa54a61, .2f);
+    liquid.polish(deck, 23, 1);
+    float y = bottom + 35, m = Wd / 2;
     Box area{16, bottom + 13, Wd * .24f, 66};
-    coverArt(current, {18, bottom + 17, 58, 58}, 6);
+    if (current.id.empty()) {
+        Box spot{22, bottom + 19, 52, 52};
+        box(spot, 0x320e1c, 15, .6f);
+        liquid.polish(spot, 15, .83f);
+        icon(0xe8d6, 48, bottom + 45, 22, paper);
+    } else
+        coverArt(current, {22, bottom + 19, 52, 52}, 9);
     if (current.id.empty()) {
         text(L"Ничего не играет", {89, y - 10, area.w - 70, 23}, 14, paper, 600);
-        text(L"Выбрать файл", {89, y + 13, area.w - 70, 22}, 13, area.hot() ? paper : sub);
-        hit(area, [] { pick(false); });
+        text(online ? L"Найти трек" : L"Войти в Spotify", {89, y + 13, area.w - 70, 22}, 13,
+             area.hot() ? paper : sub);
+        hit(area, [] {
+            if (online)
+                go({Search});
+            else
+                loginClick();
+        });
     } else {
         text(current.name, {89, y - 10, area.w - 103, 23}, 14, paper, 600);
         text(current.by, {89, y + 13, area.w - 103, 22}, 13, sub);
@@ -184,12 +214,18 @@ void footer() {
             area.x + area.w - 8, y + 12, liked(current) ? 0xeb52 : 0xeb51, [] { like(current); }, L"В любимые",
             liked(current) ? accent : sub);
     }
-    bool sh = remote ? rShuffle : line.shuffled;
-    int rep = remote ? rRepeat : line.repeat;
+    bool sh = rShuffle;
+    int rep = rRepeat;
     tool(m - 94, y, 0xe8b1, shuffleMode, L"Перемешать · S", sh ? accent : sub, 17);
-    tool(m - 49, y, 0xe892, [] { skip(-1); }, L"Предыдущий", paper, 18);
+    tool(
+        m - 49, y, 0xe892, [] { skip(-1); }, positionMs >= 3000 ? L"В начало трека" : L"Предыдущий трек", paper,
+        18);
     Box p{m - 19, y - 19, 38, 38};
-    circle(m, y, p.hot() ? 20.f : 18.5f, 0xe81938);
+    glow(m, y, 41, 37, 0xff002f, .55f);
+    float pr = 16.5f + motion.over(p) * 2 - motion.push(p) * 2;
+    Box play{m - pr, y - pr, 2 * pr, 2 * pr};
+    shade(play, 0xff3457, 0xe40026, pr);
+    liquid.polish(play, pr, 1, motion.over(p));
     playIcon(m, y, 17, paper, playing());
     hit(p, toggle, L"Пауза / воспроизведение · Пробел");
     tool(m + 49, y, 0xe893, [] { skip(1); }, L"Следующий", paper, 18);
@@ -199,16 +235,15 @@ void footer() {
     if (rep)
         circle(m + 94, y + 15, 2, accent);
     float bw = min(465.f, Wd * .337f);
-    seekBox = {m - bw / 2, y + 22, bw, 18};
+    seekBox = {m - bw / 2, y + 18, bw, 18};
     int ms = dragging == 1 ? seekPreview : positionMs.load();
-    text(tmstr(ms), {seekBox.x - 56, y + 18, 46, 25}, 12, sub, 400, 2);
-    text(tmstr(lengthMs), {m + bw / 2 + 10, y + 18, 52, 25}, 12, sub);
+    text(tmstr(ms), {seekBox.x - 56, y + 14, 46, 25}, 12, sub, 400, 2);
+    text(tmstr(lengthMs), {m + bw / 2 + 10, y + 14, 52, 25}, 12, sub);
     auto slider = [](Box b, float v, int id) {
         bool hot = b.hot() || dragging == id;
-        box({b.x, b.y + 7, b.w, 4}, 0x505050, 2);
+        box({b.x, b.y + 7, b.w, 4}, paper, 2, .25f);
         box({b.x, b.y + 7, b.w * v, 4}, hot ? 0xff6275 : accent, 2);
-        if (hot)
-            circle(b.x + b.w * v, b.y + 9, 6, paper);
+        circle(b.x + b.w * v, b.y + 9, hot ? 6.f : 5.f, hot ? paper : accent);
         hit(b, [] {}, L"", {}, id);
     };
     slider(seekBox, clamp(ms / (float)max(1, lengthMs.load()), 0.f, 1.f), 1);
@@ -223,95 +258,110 @@ void footer() {
         X - 94, bottom + 47, 0xe90b, [] { go({Queue}); }, L"Очередь · Q", page.page == Queue ? accent : sub,
         18);
     tool(
-        X - 129, bottom + 47, 0xe9e9, [] { go({Equalizer}); }, L"Эквалайзер · E",
-        page.page == Equalizer ? accent : sub, 17);
+        X - 129, bottom + 47, 0xe768, [] { go({Now}); }, L"Сейчас играет · P", page.page == Now ? accent : sub,
+        17);
 }
 float home(float y) {
-    bool empty = !online && files.empty();
-    float h = clamp(C * .30f, 196.f, 324.f);
+    float h = clamp(C * .231f, 189.f, 306.f);
     Box hero{L, y, C, h};
-    clip(hero);
-    show(art(0), {L, y, C, h}, 10);
-    pop();
+    box(hero, 0x1a0408, 20);
+    auto sheet = art(7);
+    float ww = min(C * .657f, h * 3.16f), xx = R - ww;
+    Box record{xx, y + 2, ww - 3, h - 4};
+    roundedImage(sheet, record, 18, 372);
+    shade({xx, y + 1, ww * .37f, h - 2}, 0x1a0408, 0x1a0408, 0, true, 1, 0);
+    glow(L + C * .31f, y + h * .91f, C * .3f, h * .7f, 0x8c0717, .17f);
+    liquid.polish(hero, 20, .67f);
     float x = L + clamp(C * .038f, 24.f, 48.f), s = y + h / 2;
     bool compactUI = C < 760;
-    SYSTEMTIME time;
-    GetLocalTime(&time);
-    W greeting = time.wHour < 5    ? L"Доброй ночи"
-                 : time.wHour < 12 ? L"Доброе утро"
-                 : time.wHour < 18 ? L"Добрый день"
-                                   : L"Добрый вечер";
-    text(empty ? L"S P O T I B L O O D    /    W I N D O W S" : L"М О Я   М Е Д И А Т Е К А",
-         {x, s - 87, C * .53f, 23}, 11, 0xffa8ac, 700);
-    text(empty ? L"Твоя музыка" : greeting, {x - 2, s - 64, C * .56f, 63}, clamp(C * .056f, 33.f, 63.f), paper,
-         900);
-    text(empty ? (compactUI ? L"Spotify и музыка с компьютера" : L"Spotify и треки с компьютера в одном месте.")
-         : online ? profile
-                  : L"Треков на компьютере · " + to_wstring(files.size()),
-         {x, s + 2, C * .54f, 29}, compactUI ? 14.f : 16.f, 0xffe8e8, 500);
-    float bw = compactUI ? 154.f : 182.f;
+    text(L"S P O T I B L O O D    /    W I N D O W S", {x, s - 76, C * .48f, 21}, 10.5f, 0xf49aa5, 600);
+    text(L"Твоя музыка", {x - 2, s - 54, C * .56f, 56}, clamp(C * .047f, 31.f, 55.f), paper, 900);
+    text(online ? L"Выбери трек, а мы подберём похожие" : L"Войди в Spotify, чтобы начать слушать",
+         {x, s + 1, C * .5f, 27}, compactUI ? 13.f : 15.f, 0xc7b0b4, 500);
+    float bw = compactUI ? 145.f : 158.f;
     if (!online)
         button(
-            {x, s + 48, bw, 42}, compactUI ? L"Войти в Spotify" : L"Подключить Spotify", [] { loginClick(); },
+            {x, s + 40, bw, 38}, compactUI ? L"Войти в Spotify" : L"Подключить Spotify", [] { loginClick(); },
             accent, black);
     else if (useSDK && !streamPermission)
-        button({x, s + 48, bw, 42}, L"Войти для звука", loginClick, accent, black);
+        button({x, s + 40, bw, 38}, L"Войти для звука", loginClick, accent, black);
     else
-        button({x, s + 48, bw, 42}, L"Любимые треки", [] { go({Liked}); }, accent, black);
-    button(
-        {x + bw + 12, s + 48, compactUI ? 124.f : 158.f, 42}, compactUI ? L"Из папки" : L"Добавить папку",
-        [] { pick(); }, 0);
-    y += h + 26;
-    auto shelf = [&](W name, const List *data) {
-        text(name, {L, y, C, 35}, 24, paper, 800);
-        y += 51;
-        int n = data ? min(5, (int)data->size()) : 5;
-        float gap = clamp(C * .023f, 14.f, 25.f), sz = floor((C - gap * 4) / 5);
-        for (int i = 0; i < n; i++) {
-            float left = L + i * (sz + gap);
-            Box b{left - 8, y - 8, sz + 16, sz + 65};
-            if (b.hot())
-                box(b, grey, 7);
-            Item t;
-            if (data)
-                t = data->at(i);
-            else {
-                t.name = labels[i + 1];
-                const W caption[] = {L"Избранное", L"Локальные файлы", L"История", L"На очереди",
-                                     L"Настройки звука"};
-                t.by = caption[i];
-            }
-            if (data)
-                coverArt(t, {left, y, sz, sz}, 6);
-            else
-                show(art(i + 1), {left, y, sz, sz}, 6);
-            text(t.name, {left, y + sz + 8, sz + 5, 24}, C < 780 ? 13.5f : 15.5f, paper, 700);
-            text(t.by, {left, y + sz + 32, sz, 21}, 13, sub);
-            hit(
-                b,
-                [i, data] {
-                    if (data)
-                        playRows(*data, i);
-                    else
-                        go({(Page)(i + 1)});
-                },
-                L"",
-                [data, t] {
-                    if (data)
-                        itemMenu(t);
-                });
+        button({x, s + 40, bw, 38}, L"Любимые треки", [] { go({Liked}); }, accent, black);
+    if (online)
+        button({x + bw + 12, s + 40, 112, 38}, L"Поиск", [] { go({Search}); }, 0);
+    y += h + 17;
+    text(L"Быстрый доступ", {L, y, C, 33}, 18, paper, 800);
+    y += 40;
+    float gap = clamp(C * .014f, 9.f, 17.f), sz = (C - 4 * gap) / 5, hh = clamp(sz * .83f, 130.f, 179.f);
+    const Page shortcuts[] = {Liked, Albums, Recent, Queue, Now};
+    const W caption[] = {L"Избранное", L"Медиатека", L"История", L"На очереди", L"Плеер"};
+    const float centers[] = {134, 369, 593, 828, 1070};
+    for (int i = 0; i < 5; ++i) {
+        float left = L + i * (sz + gap);
+        Box b{left, y, sz, hh};
+        constexpr Color ruby = 0x290d13;
+        float focus = motion.over(b);
+        auto target = b;
+        b.y -= focus * 3 - motion.push(b) * 2;
+        box(b, ruby, 19, .93f);
+        float iw = min(sz - 10, (hh - 55) * 1.31f), ih = iw * .78f;
+        float cx = left + sz / 2 + focus * clamp(mx - left - sz / 2, -sz * .5f, sz * .5f) * .04f;
+        Box area{cx - iw / 2, b.y + 4, iw, ih};
+        auto bounds = RectF(centers[i] - 114, 381, centers[i] + 114, 559);
+        rt->DrawBitmap(sheet.Get(), area.rect(), 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, bounds);
+        shade({area.x, area.y, iw, 13}, ruby, ruby, 0, false, 1, 0);
+        shade({area.x, area.y + ih - 15, iw, 15}, ruby, ruby, 0, false, 0, 1);
+        shade({area.x, area.y, 16, ih}, ruby, ruby, 0, true, 1, 0);
+        shade({area.x + iw - 16, area.y, 16, ih}, ruby, ruby, 0, true, 0, 1);
+        shade(b, 0xa82a42, 0x6b465b, 19, true, .095f, .18f);
+        glow(cx, b.y + ih * .65f, sz * .49f, ih * .65f, 0xff1431, .11f + .16f * focus);
+        liquid.polish(b, 19, 1, focus);
+        text(labels[shortcuts[i]], {left + 12, b.y + hh - 48, sz - 16, 24}, C < 740 ? 12.f : 14.f, paper, 600);
+        text(caption[i], {left + 12, b.y + hh - 25, sz - 14, 19}, C < 740 ? 10.5f : 12.f, sub);
+        hit(target, [dest = shortcuts[i]] { go({dest}); });
+    }
+    y += hh + 18;
+    auto shelf = [&](W name, const List &data) {
+        text(name, {L, y, C, 32}, 18, paper, 800);
+        y += 40;
+        int count = min((int)data.size(), 6);
+        int cols = C < 710 ? 2 : 3;
+        float width = (C - gap * (cols - 1)) / cols;
+        for (int i = 0; i < count; i++) {
+            auto &t = data[i];
+            Box b{L + (i % cols) * (width + gap), y + (i / cols) * 77.f, width, 68};
+            glass(b, b.hot());
+            coverArt(t, {b.x + 10, b.y + 10, 48, 48}, 6);
+            text(t.name, {b.x + 69, b.y + 9, width - 79, 24}, 14, paper, 600);
+            text(t.by, {b.x + 69, b.y + 33, width - 79, 23}, 13, sub);
+            hit(b, [i, items = &data] { playRows(*items, i); }, L"", [t] { itemMenu(t); });
         }
-        y += sz + 65;
+        y += ((count + cols - 1) / cols) * 77 + 14;
     };
+    if (!mixResults.empty())
+        shelf(L"Умный микс  /  Похожие треки", mixResults);
     if (!remoteRecent.empty())
-        shelf(L"Недавно в Spotify", &remoteRecent);
-    if (!recent.empty())
-        shelf(L"Недавно на компьютере", &recent);
-    else if (!files.empty())
-        shelf(L"На компьютере", &files);
-    shelf(L"Быстрый доступ", nullptr);
+        shelf(L"Недавно в Spotify", remoteRecent);
     if (!remoteLists.empty())
-        shelf(L"Твои плейлисты", &remoteLists);
+        shelf(L"Твои плейлисты", remoteLists);
+    if (mixResults.empty() && remoteRecent.empty() && remoteLists.empty()) {
+        text(L"Умный микс", {L, y, C, 32}, 18, paper, 800);
+        y += 38;
+        Box mix{L, y, C, 68};
+        glass(mix, mix.hot());
+        icon(0xe721, L + 31, y + 34, 22, accent);
+        text(L"Начни с одной песни", {L + 56, y + 8, C - 100, 25}, 15, paper, 700);
+        text(L"Spotiblood подберёт до 15 треков по исполнителю и жанру.", {L + 56, y + 32, C - 100, 23}, 13,
+             sub);
+        icon(0xe76c, R - 27, y + 34, 15);
+        hit(mix, [] {
+            if (online)
+                go({Search});
+            else
+                loginClick();
+        });
+        y += 86;
+    }
     return y;
 }
 
@@ -327,7 +377,8 @@ float settings(float y) {
         if (simpleLogin()) {
             y = heading(y, L"Вход в Spotify", L"Музыка будет играть прямо здесь. Понадобится Spotify Premium.");
             float size = min(C * .32f, 232.f);
-            show(art(2), {L, y, size, size}, 8);
+            glass({L, y, size, size});
+            show(art(6), {L + 8, y + 8, size - 16, size - 16});
             float x = L + size + 25;
             float space = R - x;
             text(waiting ? L"Заверши вход в браузере" : L"Всё готово для входа", {x, y, space, 44},
@@ -375,8 +426,7 @@ float settings(float y) {
         return top + 468;
     }
     if (page.page == Devices) {
-        y = heading(y, L"Устройства",
-                    L"Выбери, где слушать Spotify. Локальные файлы всегда играют на этом ПК.");
+        y = heading(y, L"Устройства", L"Выбери устройство для воспроизведения Spotify.");
         button(
             {L, y, 176, 38}, online ? L"Обновить" : L"Войти в Spotify",
             [] {
@@ -418,8 +468,6 @@ float settings(float y) {
                     save();
                     chosen = t.id;
                     device = t.name;
-                    paused = true;
-                    ++generation;
                     remote = true;
                     current = {};
                     running = false;
@@ -444,21 +492,27 @@ float settings(float y) {
         },
         online ? grey : accent, online ? paper : black);
     button({L + 201, y, 167, 38}, L"Устройства", [] { go({Devices}); });
-    y += 60;
-    Box trayRow{L, y, C, 64};
+    y += 75;
+    Box trayRow{L - 10, y - 12, C + 20, 78};
+    glass(trayRow, trayRow.hot());
     text(L"Продолжать воспроизведение после закрытия окна", {L, y, C - 76, 27}, C < 675 ? 15.f : 17.f, paper,
          700);
     text(closeToTray ? L"Крестик сворачивает плеер в трей. Для выхода нажми правой кнопкой на значок."
                      : L"Крестик закрывает Spotiblood и останавливает музыку.",
          {L, y + 28, C - 72, 26}, C < 700 ? 12.f : 13.f, sub);
     float sx = R - 52;
+    if (closeToTray)
+        glow(sx + 25, y + 26, 48, 32, 0xf01138, .3f);
     box({sx, y + 12, 50, 28},
         closeToTray ? (trayRow.hot() ? 0xff3554 : accent) : (trayRow.hot() ? 0x747474 : 0x505050), 14);
-    circle(sx + (closeToTray ? 36.f : 14.f), y + 26, 10, paper);
+    liquid.polish({sx, y + 12, 50, 28}, 14, .92f);
+    float t = motion.remaining(motion.switched, 190);
+    circle(sx + 14 + 22 * (closeToTray ? 1.f - t : t), y + 26, 10, paper);
     hit(
         trayRow,
         [] {
             closeToTray = !closeToTray;
+            motion.switched = motion.play(190);
             try {
                 save();
             } catch (...) {
@@ -468,8 +522,9 @@ float settings(float y) {
             refresh();
         },
         L"Работа в фоне");
-    y += 76;
-    text(L"Звук на этом ПК", {L, y, C, 35}, 24, paper, 800);
+    y += 99;
+    glass({L - 10, y - 13, C + 20, 243});
+    text(L"Звук на этом ПК", {L, y, C, 35}, 20, paper, 800);
     y += 45;
     text(L"Spotify Web Playback   ·   Без ключа Soloist и привязки телефона", {L, y, C, 28}, 15, paper, 600);
     y += 37;
@@ -523,7 +578,7 @@ float settings(float y) {
         text(engine && engine->windowed ? L"Запуск с окном включён до остановки модуля."
                                         : L"Chrome или Edge работает в фоне без окна.",
              {L, y, C, 25}, 14, sub);
-    y += 55;
+    y += 78;
     if (advancedAudio) {
         text(L"Spotify Soloist", {L, y, C, 35}, 24, paper, 800);
         y += 42;
@@ -544,7 +599,7 @@ float settings(float y) {
                            L"downloads-and-updates");
                 },
                 accent, black);
-            button({L + 217, y, 204, 39}, L"Выбрать soloist.exe", [] { pick(false, true); });
+            button({L + 217, y, 204, 39}, L"Выбрать soloist.exe", [] { pickSoloist(); });
             y += 57;
             text(L"Распакуй архив Windows x86_64 и укажи путь к soloist.exe.", {L, y, C, 27}, 14, sub);
             y += 45;
@@ -601,7 +656,7 @@ float settings(float y) {
                         runOnPC(false);
                 },
                 grey, paper, 13);
-            button({L + 204, y, 180, 34}, L"Сменить файл", [] { pick(false, true); }, grey, paper, 13);
+            button({L + 204, y, 180, 34}, L"Сменить файл", [] { pickSoloist(); }, grey, paper, 13);
             button(
                 {L + 396, y, 177, 34}, L"Обновить Soloist",
                 [] {
@@ -612,19 +667,26 @@ float settings(float y) {
             y += 58;
         }
     }
-    text(L"Управление", {L, y, C, 34}, 23, paper, 700);
+    glass({L - 10, y - 12, C + 20, 192});
+    text(L"Управление", {L, y, C, 34}, 20, paper, 700);
     y += 45;
-    for (auto s :
-         {L"Пробел     Пуск и пауза             Ctrl + ← / →     Смена трека             ← / →     5 секунд",
-          L"Ctrl + O     Открыть файлы       Ctrl + L     Поиск       Ctrl + N     Новый плейлист",
-          L"Q     Очередь       E     Эквалайзер       P     Сейчас играет       S     Перемешать       R     "
-          L"Повтор",
-          L"Правый клик по треку открывает меню. Файлы и папки можно перетащить в окно."}) {
-        text(s, {L, y, C, 28}, 14, sub);
-        y += 31;
+    const W hotkeys[] = {
+        L"Пробел", L"Ctrl + ← / →", L"← / →", L"Ctrl + 1", L"Ctrl + L", L"Ctrl + N", L"Q", L"M", L"P"};
+    const W shortcuts[] = {L"Пуск и пауза",   L"Смена трека", L"5 секунд",  L"Главная",      L"Поиск",
+                           L"Новый плейлист", L"Очередь",     L"Без звука", L"Сейчас играет"};
+    for (int i = 0; i < 9; ++i) {
+        float cell = C / 3, xx = L + cell * (i % 3), yy = y + 34 * (i / 3),
+              ww = i >= 6   ? 29.f
+                   : i == 1 ? 95.f
+                            : 69.f;
+        box({xx, yy, ww, 25}, 0x421a22, 6);
+        ring({xx, yy, ww, 25}, 0x743341, 6);
+        text(hotkeys[i], {xx, yy, ww, 25}, 13, paper, 600, 1);
+        text(shortcuts[i], {xx + ww + 9, yy, cell - ww - 11, 25}, C < 675 ? 12.f : 13.f, sub);
     }
-    y += 25;
-    text(L"Spotiblood для Windows   ·   0.4.0   ·   Неофициальный клиент", {L, y, C, 31}, 14, sub);
+    y += 116;
+    y += 32;
+    text(L"Spotiblood для Windows   ·   0.6.1   ·   Неофициальный клиент", {L, y, C, 31}, 14, sub);
     button({L, y + 44, 178, 36}, L"Лицензии", [] {
         Menu m;
         for (int id = 40; id <= 42; id++) {
@@ -640,48 +702,23 @@ float settings(float y) {
     });
     return y + 104;
 }
-float equalizer(float y) {
-    y = heading(y, L"Эквалайзер", L"Для файлов с компьютера  ·  Диапазон от −12 до +12 дБ");
-    float step = C / 6;
-    for (int i = 0; i < 12; i++)
-        button(
-            {L + (i % 6) * step, y + (i / 6) * 44, step - 7, 34}, presets[i],
-            [i] {
-                setPreset(i);
-                refresh();
-            },
-            preset == i ? paper : grey, preset == i ? black : paper, C < 740 ? 12.f : 13.5f);
-    y += 150;
-    eqY = y;
-    step = C / 11;
-    const W hz[] = {L"Pre", L"31", L"62", L"125", L"250", L"500", L"1k", L"2k", L"4k", L"8k", L"16k"};
-    for (int i = 0; i < 11; i++) {
-        float x = L + (i + .5f) * step, v = gains[i], ty = y + (12 - v) * 8;
-        text(hz[i], {x - 25, y + 205, 50, 25}, 14, sub, 600, 1);
-        wchar_t d[26];
-        swprintf_s(d, L"%+.1f", v);
-        text(d, {x - 29, y - 43, 58, 25}, 14, paper, 600, 1);
-        box({x - 2, y, 4, 192}, 0x454545, 2);
-        box({x - 2, min(y + 96, ty), 4, abs(ty - y - 96)}, accent, 2);
-        circle(x, ty, 8, paper);
-        hit({x - 17, y - 9, 34, 210}, [] {}, L"", {}, 10 + i);
-    }
-    return y + 238;
-}
 float table(float y) {
-    bool detail = page.page == Collection || page.page == LocalList || page.page == Group;
+    bool detail = page.page == Collection;
     W name = detail ? page.item.name : labels[page.page];
     if (page.page == Search) {
         name = page.query.empty() ? L"Поиск" : L"Поиск  /  " + page.query;
     }
     if (detail) {
         coverArt(page.item, {L, y, 104, 104});
-        text(page.item.by.empty() ? L"Локальный плейлист" : page.item.by, {L + 124, y + 11, C - 124, 24}, 14,
-             sub);
+        text(page.item.by.empty() ? L"Spotify" : page.item.by, {L + 124, y + 11, C - 124, 24}, 14, sub);
         text(name, {L + 123, y + 35, C - 176, 56}, 32, paper, 900);
-        if (page.page != Group)
-            tool(R - 25, y + 59, 0xe712, [] { itemMenu(page.item); }, L"Действия");
+        tool(R - 25, y + 59, 0xe712, [] { itemMenu(page.item); }, L"Действия");
         y += 125;
+    } else if (page.page == Liked) {
+        float dw = min(525.f, C * .52f);
+        show(art(8), {R - dw + 20, y - 25, dw, dw * .328f});
+        text(name, {L, y + 7, C * .68f, 65}, clamp(C * .046f, 32.f, 48.f), paper, 900);
+        y += 92;
     } else
         y = heading(y, name);
     if (page.page == Search) {
@@ -697,30 +734,45 @@ float table(float y) {
                 mode == i ? paper : grey, mode == i ? black : paper, 12.5f);
         y += 53;
     }
-    bool canPlay = !rows.empty() && rows[0].song() && rows[0].id != L"list";
+    bool canPlay = !rows.empty() && rows[0].song();
     float x = L;
     if (canPlay) {
         Box b{x, y, 44, 44};
-        circle(x + 22, y + 22, b.hot() ? 23.f : 22.f, accent);
-        playIcon(x + 22, y + 22, 19, black);
+        glow(x + 22, y + 22, 49, 43, 0xef0029, .48f);
+        circle(x + 22, y + 22, b.hot() ? 24.f : 22.f, accent);
+        playIcon(x + 22, y + 22, 19, paper);
         hit(b, [] { playRows(rows, 0); }, L"Слушать");
         x += 60;
     }
-    if (page.page == Files || page.page == LocalList) {
-        button({x, y + 3, 163, 39}, L"Добавить файлы", [] { pick(false); });
-        x += 177;
-        if (page.page == Files)
-            button({x, y + 3, 176, 39}, L"Добавить папку", [] { pick(); });
-    } else if (page.page == Playlists) {
+    if (page.page == Search && online && mode <= 1) {
+        button(
+            {x, y + 3, 198, 38}, smartMix ? L"Умный микс  ·  Вкл" : L"Умный микс  ·  Выкл",
+            [] {
+                cancelMix();
+                smartMix = !smartMix;
+                save();
+                refresh();
+            },
+            smartMix ? accent : grey, paper, 13);
+        if (smartMix)
+            button(
+                {x + 209, y + 3, 178, 38}, mixStyle.empty() ? L"Жанр  ·  Авто" : mixStyle,
+                [] {
+                    Menu menu;
+                    for (auto &tag : mixStyles)
+                        menu.add(tag.empty() ? L"Авто" : tag, [tag] {
+                            cancelMix();
+                            mixStyle = tag;
+                            save();
+                            refresh();
+                        });
+                    menu.show();
+                },
+                grey, paper, 13);
+    } else if (!online)
+        button({x, y + 3, 210, 39}, L"Подключить Spotify", loginClick, accent, black);
+    else if (page.page == Playlists)
         button({x, y + 3, 202, 39}, L"Создать плейлист", addMenu, accent, black);
-    } else if (!online && (cloudPage() || page.page == Liked || page.page == Recent || page.page == Search))
-        button({x, y + 3, 210, 39}, L"Подключить Spotify", [] { loginClick(); }, accent, black);
-    else if (page.page == Queue && !remote && !rows.empty())
-        button({x, y + 3, 188, 39}, L"Очистить очередь", [] {
-            line.mine.clear();
-            line.rest.clear();
-            loadView();
-        });
     else
         text(loading ? L"Загрузка…" : L"В списке · " + to_wstring(rows.size()), {x, y, C - 150, 44}, 14, sub);
     tool(R - 21, y + 22, 0xe72c, [] { loadView(); }, L"Обновить", sub, 17);
@@ -728,15 +780,12 @@ float table(float y) {
     if (rows.empty()) {
         W msg = loading               ? L"Загрузка…"
                 : !problem.empty()    ? problem
-                : page.page == Files  ? L"Перетащи файлы или папку с музыкой прямо в окно."
+                : !online             ? L"Войди, чтобы увидеть свою медиатеку Spotify."
                 : page.page == Liked  ? L"Нажми на сердце рядом с треком, чтобы сохранить его."
                 : page.page == Search ? (page.query.empty() ? L"Введи название трека, альбома или исполнителя."
                                                             : L"Совпадений нет.")
                 : page.page == Queue  ? L"Добавь треки через меню правой кнопки мыши."
-                : page.page == LocalList
-                    ? L"В разделе «На компьютере» нажми правой кнопкой на трек и выбери плейлист."
-                : cloudPage() && !online ? L"Войди, чтобы увидеть свою медиатеку Spotify."
-                                         : L"Здесь пока пусто";
+                                      : L"Здесь пока пусто";
         text(msg, {L, y + 60, C, 48}, 15, sub, 500, 1);
         return y + 156;
     }
@@ -750,16 +799,19 @@ float table(float y) {
         hit({album, y, 114, 33}, [] { sortView(1); }, L"Сортировать");
         hit({R - 100, y, 48, 33}, [] { sortView(2); }, L"По длительности");
     }
-    box({L, y + 36, C, 1}, 0x343434);
+    box({L, y + 36, C, 1}, 0x41282d);
     y += 44;
     int first = max(0, (int)((top - y) / 58));
     for (int i = first; i < (int)rows.size() && y + 58 * i < bottom; i++) {
         auto &t = rows[i];
         float yy = y + 58 * i;
         Box b{L, yy, C, 56};
-        if (b.hot())
-            box(b, 0x282828, 5);
         bool active = t.id == current.id;
+        float focus = motion.over(b);
+        if (active || focus > 0) {
+            box(b, 0xff3556, 14, .07f * focus + (active ? .12f : 0));
+            liquid.polish(b, 14, .32f + .23f * focus, focus * .7f);
+        }
         if (b.hot())
             playIcon(L + 21, yy + 28, 15, paper);
         else
@@ -775,8 +827,7 @@ float table(float y) {
             tool(
                 R - 130, yy + 28, liked(t) ? 0xeb52 : 0xeb51, [t] { like(t); }, L"В любимые",
                 liked(t) ? accent : sub, 16);
-        if (!t.id.starts_with(L"group-"))
-            tool(R - 25, yy + 28, 0xe712, [t, i] { itemMenu(t, i); }, L"Действия");
+        tool(R - 25, yy + 28, 0xe712, [t, i] { itemMenu(t, i); }, L"Действия");
     }
     y += rows.size() * 58;
     if (!more.empty() && !loading) {
@@ -789,51 +840,63 @@ float table(float y) {
     }
     return y + 26;
 }
-#include "lyrics.h"
 float nowView(float y) {
-    y = heading(y, L"Сейчас играет", remote ? device : L"Этот компьютер");
+    y = heading(y, L"Сейчас играет", remote && !device.empty() ? device : L"Spotify");
     float s = min(C * .42f, 320.f), x = L + s + 33;
     coverArt(current, {L, y, s, s}, 8);
     text(current.name.empty() ? L"Ничего не играет" : current.name, {x, y + 25, R - x, 52}, 29, paper, 800);
     text(current.by, {x, y + 80, R - x, 35}, 20, sub, 600);
     text(current.album, {x, y + 117, R - x, 32}, 15, sub);
-    if (!current.id.empty())
-        button({x, y + 175, 181, 41}, remote ? L"Открыть Spotify" : L"Меню трека", [] {
-            if (remote)
-                browse(current.url());
-            else
-                itemMenu(current);
-        });
-    if (!remote && !current.id.empty())
-        button({x, y + 228, 181, 38}, L"Сменить вид  ·  V", [] {
-            visual = (visual + 1) % 3;
-            refresh();
-        });
-    y += s + 24;
-    if (!remote && !current.id.empty()) {
-        if (playing()) {
-            waveform(y);
-            y += 116;
-        }
-        y = lyricView(y);
-    }
-    return y + 15;
+    if (current.song())
+        button({x, y + 175, 181, 41}, L"Меню трека", [] { itemMenu(current); });
+    else
+        button(
+            {x, y + 165, 181, 41}, online ? L"Найти трек" : L"Войти в Spotify",
+            [] {
+                if (online)
+                    go({Search});
+                else
+                    loginClick();
+            },
+            accent);
+    return y + max(s, 220.f) + 38;
 }
 void draw() {
     hits.clear();
     bounds = {0, 0, Wd, Ht};
     rt->BeginDraw();
-    rt->Clear(ColorF(0x000000));
+    motion.now = GetTickCount64();
+    rt->Clear(ColorF(0x09060b));
     layout();
     if (!ink)
         check(rt->CreateSolidColorBrush(ColorF(paper), &ink));
+    backdrop();
     header();
     sidebar();
     footer();
-    box({side + 8, top, Wd - side - 16, bottom - top}, panel, 9);
+    Box pane{side + 10, top, Wd - side - 21, bottom - top};
+    shade(pane, 0x210c16, 0x120d14, 21, false, .5f, .54f);
+    clip(pane);
+    glow(Wd * .78f, top + 162, C * .47f, 278, 0x930416, page.page == Settings ? .29f : .19f);
+    if (page.page == Settings) {
+        for (int k = 0; k < 6; ++k) {
+            float old = 0;
+            for (int j = 0; j <= 92; ++j) {
+                float q = j / 92.f,
+                      cy = top + 310 - scroll + (float)sin(q * 15 + k * .18f) * (32 + 34 * q) + k * 4;
+                if (j)
+                    stroke(pane.x + pane.w * (q - 1 / 92.f), old, pane.x + pane.w * q, cy,
+                           0x361018 + k * 0x030001, 1);
+                old = cy;
+            }
+        }
+    }
+    pop();
+    liquid.polish(pane, 21, .56f, 0, false);
     bounds = {side + 8, top + 1, Wd - side - 16, bottom - top - 2};
     clip(bounds);
-    float y = top + 25 - scroll;
+    float rise = page.page == Login ? 0.f : roundf(motion.entry() * 14);
+    float y = top + 25 - scroll + rise;
     switch (page.page) {
     case Home:
         y = home(y);
@@ -843,9 +906,6 @@ void draw() {
     case Settings:
         y = settings(y);
         break;
-    case Equalizer:
-        y = equalizer(y);
-        break;
     case Now:
         y = nowView(y);
         break;
@@ -854,7 +914,7 @@ void draw() {
     }
     pop();
     bounds = {0, 0, Wd, Ht};
-    endScroll = page.page == Login ? 0 : max(0.f, y + scroll - bottom + 2);
+    endScroll = page.page == Login ? 0 : max(0.f, y + scroll - bottom + 2 - rise);
     if (scroll > endScroll) {
         scroll = endScroll;
         PostMessageW(wnd, WM_APP + 3, 0, 0);
@@ -870,7 +930,8 @@ void draw() {
         hits.clear();
         box({0, 0, Wd, Ht}, 0, 0, .75f);
         float x = Wd / 2 - 210, t = Ht / 2 - 115;
-        box({x, t, 420, 230}, 0x1b1b1b, 12);
+        box({x, t, 420, 230}, 0x26131c, 22);
+        liquid.polish({x, t, 420, 230}, 22);
         text(promptTitle, {x + 25, t + 19, 375, 43}, 22, paper, 700);
         box({x + 25, t + 88, 370, 48}, grey, 6);
         ring({x + 25, t + 88, 370, 48}, accent, 6);
@@ -891,6 +952,8 @@ void draw() {
             text(hint, b, 12.5f, paper, 600, 1);
         }
     }
+    if (!IsZoomed(wnd))
+        liquid.polish({.9f, .9f, Wd - 1.8f, Ht - 1.8f}, 19, .6f, 0, false);
     if (rt->EndDraw() == D2DERR_RECREATE_TARGET) {
         dropImages();
         screen.Reset();

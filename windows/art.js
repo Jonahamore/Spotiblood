@@ -23,12 +23,7 @@ function png(name,w,h,fn,aa=2){
 function grain(c,amp){let d=noise()*amp;return c.map(v=>v+d)}
 function mark(x,y,s){x=abs(x/s);y=abs(y/s);let u=Math.round(x*3)
 return u<=2 && hypot(x-u/3,max(0,y-[.65,.43,.18][u]))<.101}
-let ico=png('icon',128,128,(x,y)=>{
-let X=abs(x-.5),Y=y-.598
-if((Y<-.244?X>.782*(y-.015):hypot(X,Y)>.391))return [0,0,0,0]
-return mark(X,Y,.36)?[255,247,240]:mix([255,52,68],[201,0,31],y*y+.12*x)
-},4)
-fs.writeFileSync("app.ico",Buffer.concat([Buffer.from("0000010001008080000001002000","hex"),Buffer.from(u(ico.length)).reverse(),Buffer.from("16000000","hex"),ico]))
+// The supplied Spotiblood icon and generated app.ico are packaged separately.
 function disc(x,y){
  let r=hypot(x,y),a=atan2(y,x)
  if(r>.99)return r>.996?dark:[255,79,94]

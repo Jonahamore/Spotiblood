@@ -90,7 +90,7 @@ struct Response {
 #include "transport.h"
 Response request(W host, W path, W method = L"GET", S body = {}, S token = {}, bool form = false) {
     static HINTERNET session =
-        WinHttpOpen(L"Spotiblood-Windows/0.4.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+        WinHttpOpen(L"Spotiblood-Windows/0.5.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
     Internet c{WinHttpConnect(session, host.c_str(), 443, 0)};
     Internet r{WinHttpOpenRequest(c.h, method.c_str(), path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                   WINHTTP_DEFAULT_ACCEPT_TYPES,
@@ -155,6 +155,8 @@ W cover(const J &j) {
     return url;
 }
 Item parseItem(const J &j) {
+    if (get(j, "is_local") == true || field(j, "uri").starts_with(L"spotify:local:"))
+        return {};
     Item t{field(j, "uri"), field(j, "name"),     L"", field(get(j, "album"), "name"),
            cover(j),        num(j, "duration_ms")};
     if (t.pic.empty())

@@ -9,6 +9,30 @@ W sdkTrack, sdkExpected;
 int sdkPos = -1;
 bool sdkPaused = false, sdkHidden = false;
 J sdkLastPlay;
+ULONGLONG sdkOfflineSince = 0;
+deque<ULONGLONG> sdkRestarts;
+J resumeBody(const J &saved, W uri, int pos) {
+    J body = saved;
+    if (!body.is_object())
+        body = J::object();
+    if (!uri.starts_with(L"spotify:track:") && !uri.starts_with(L"spotify:episode:"))
+        return body;
+    auto id = utf(uri);
+    if (body.contains("context_uri"))
+        body["offset"] = {{"uri", id}};
+    else {
+        J next = J::array();
+        if (get(body, "uris").is_array())
+            for (auto &song : get(body, "uris"))
+                if (!next.empty() || song == id)
+                    next.push_back(song);
+        if (next.empty())
+            next.push_back(id);
+        body = {{"uris", next}};
+    }
+    body["position_ms"] = max(0, pos);
+    return body;
+}
 void sdkInfo(W text) {
     if (sdkStatus == text)
         return;
@@ -45,6 +69,7 @@ void sdkResetMotion() {
 }
 void shutdownSDK() {
     sdkResetMotion();
+    sdkOfflineSince = 0;
     sdkHidden = false;
     sdkLastPlay = {};
     stopBrowser();
@@ -182,6 +207,34 @@ void sdkCommand(S action, W verb, J body) {
             }
         });
 }
+void recoverSDK(ULONGLONG now) {
+    if (!engine || !useSDK)
+        return;
+    const bool windowed = engine->windowed;
+    const bool resume = remote && !sdkPaused && (running || sdkRequested || sdkWaiting);
+    W uri = current.id;
+    if (!sdkTrack.empty() && !uri.ends_with(L":" + sdkTrack))
+        uri = (uri.starts_with(L"spotify:episode:") ? L"spotify:episode:" : L"spotify:track:") + sdkTrack;
+    J pending = sdkWaiting ? sdkPending : resumeBody(sdkLastPlay, uri, positionMs.load());
+    shutdownSDK();
+    if (!resume || !online || !streamPermission || windowed) {
+        sdkInfo(L"Звук отключён. Нажми воспроизведение для запуска.");
+        return;
+    }
+    while (!sdkRestarts.empty() && now - sdkRestarts.front() > 120000)
+        sdkRestarts.pop_front();
+    if (sdkRestarts.size() >= 2) {
+        sdkFail(L"Не удаётся восстановить звук. Проверь сеть и нажми воспроизведение.");
+        return;
+    }
+    sdkRestarts.push_back(now);
+    sdkPending = move(pending);
+    sdkWaiting = true;
+    if (!testing)
+        startSDK();
+    if (sdkWaiting)
+        sdkInfo(L"Восстанавливаю воспроизведение…");
+}
 void sdkEvent(S path) {
     if (!engine)
         return;
@@ -199,6 +252,7 @@ void sdkEvent(S path) {
         if (id.size() < 8 || id.size() > 128 ||
             !all_of(id.begin(), id.end(), [](unsigned char c) { return isalnum(c) || c == '-' || c == '_'; }))
             return;
+        sdkOfflineSince = 0;
         sdkDevice = wide(id);
         device = L"Spotiblood";
         chosen = sdkDevice;
@@ -251,7 +305,9 @@ void sdkEvent(S path) {
         return;
     }
     if (path == "offline") {
-        sdkFail(L"Аудиомодуль отключился. Нажми воспроизведение ещё раз.");
+        if (!sdkOfflineSince)
+            sdkOfflineSince = GetTickCount64();
+        sdkInfo(L"Восстанавливаю соединение со Spotify…");
         return;
     }
     if (path == "playback") {
@@ -296,6 +352,7 @@ void sdkEvent(S path) {
         if (!sdkExpected.empty() && !matches(sdkExpected))
             return;
         const auto now = GetTickCount64();
+        sdkOfflineSince = 0;
         bool same = sdkTrack == key;
         if (!same) {
             sdkTrack = key;
@@ -330,11 +387,13 @@ void sdkEvent(S path) {
 void sdkTick(ULONGLONG now) {
     if (!engine || engine->diagnostic)
         return;
-    if (engine->process && WaitForSingleObject(engine->process, 0) == WAIT_OBJECT_0) {
-        sdkFail(L"Аудиомодуль закрыт. Нажми воспроизведение, чтобы открыть.");
+    if ((engine->process && WaitForSingleObject(engine->process, 0) == WAIT_OBJECT_0) ||
+        (sdkOfflineSince && now >= sdkOfflineSince + 9000) ||
+        (!sdkDevice.empty() && now >= engine->lastContact.load() + 25000)) {
+        recoverSDK(now);
         return;
     }
-    if (sdkDevice.empty() && now - engine->since > 40000) {
+    if (sdkDevice.empty() && now > engine->since + 40000) {
         sdkFail(L"Spotify долго не отвечает. Проверь сеть и попробуй ещё раз.");
         return;
     }

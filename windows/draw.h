@@ -1,10 +1,10 @@
 #pragma once
 using namespace D2D1;
 using Color = unsigned;
-constexpr Color paper = 0xffffff, sub = 0xb4b4b4, accent = 0xff4055, black = 0x080808, panel = 0x141213,
-                grey = 0x242424;
+constexpr Color paper = 0xfffafa, sub = 0xd5c3cb, accent = 0xff2347, black = 0x100709, panel = 0x170e11,
+                grey = 0x302429;
 float dpi = 1, Wd = 1240, Ht = 780, side = 256, L = 292, R = 1210, C = 918, bottom = 685, mx = -1, my = -1;
-const float top = 66;
+const float top = 59;
 ComPtr<ID2D1Factory> fac;
 ComPtr<IDWriteFactory> fonts;
 ComPtr<IWICImagingFactory> wic;
@@ -18,6 +18,7 @@ struct Box {
     bool has(float a, float b) const { return a >= x && a < x + w && b >= y && b < y + h; }
     bool hot() const { return has(mx, my); }
 };
+#include "motion.h"
 void clip(Box b) {
     rt->PushAxisAlignedClip(b.rect(), D2D1_ANTIALIAS_MODE_ALIASED);
 }
@@ -48,6 +49,8 @@ void circle(float x, float y, float r, Color c) {
 void text(W s, Box b, float size = 14, Color c = paper, int weight = 400, int align = 0, bool glyph = false) {
     if (s.empty() || b.w <= 0 || b.h <= 0)
         return;
+    if (!glyph && weight >= 800)
+        weight = 700;
     int k = int(size * 10) * 100000 + weight * 10 + align + (glyph ? 5 : 0);
     auto &fmt = formats[k];
     if (!fmt) {
@@ -109,32 +112,40 @@ Hit findHit(float x, float y) {
             return *i;
     return {};
 }
-void button(Box b, W title, Task fn, Color bg = grey, Color fg = paper, float size = 14) {
-    if (bg == accent)
-        fg = paper;
-    if (bg)
-        box(b,
-            b.hot()        ? (bg == accent  ? 0xf32343
-                              : bg == paper ? 0xf1f1f1
-                                            : 0x3d3d3d)
-            : bg == accent ? 0xda1231
-                           : bg,
-            b.h / 2);
-    else {
-        if (b.hot())
-            box(b, paper, b.h / 2, .085f);
-        ring(b, b.hot() ? paper : 0x898989, b.h / 2);
-    }
-    text(title, b, size, fg, 700, 1);
-    hit(b, move(fn));
+void shade(Box b, Color from, Color to, float radius = 0, bool horizontal = false, float a = 1, float z = 1) {
+    D2D1_GRADIENT_STOP colors[] = {{0, ColorF(from, a)}, {1, ColorF(to, z)}};
+    ComPtr<ID2D1GradientStopCollection> stops;
+    ComPtr<ID2D1LinearGradientBrush> brush;
+    if (FAILED(rt->CreateGradientStopCollection(colors, 2, &stops)))
+        return;
+    if (FAILED(rt->CreateLinearGradientBrush(
+            LinearGradientBrushProperties({b.x, b.y},
+                                          horizontal ? Point2F(b.x + b.w, b.y) : Point2F(b.x, b.y + b.h)),
+            stops.Get(), &brush)))
+        return;
+    rt->FillRoundedRectangle(RoundedRect(b.rect(), radius, radius), brush.Get());
 }
+void glow(float x, float y, float rx, float ry, Color c, float opacity) {
+    D2D1_GRADIENT_STOP colors[] = {{0, ColorF(c, opacity)}, {1, ColorF(c, 0)}};
+    ComPtr<ID2D1GradientStopCollection> stops;
+    ComPtr<ID2D1RadialGradientBrush> brush;
+    if (FAILED(rt->CreateGradientStopCollection(colors, 2, &stops)))
+        return;
+    if (SUCCEEDED(rt->CreateRadialGradientBrush(RadialGradientBrushProperties({x, y}, {0, 0}, rx, ry),
+                                                stops.Get(), &brush)))
+        rt->FillEllipse(Ellipse({x, y}, rx, ry), brush.Get());
+}
+#include "glass.h"
 void tool(float x, float y, wchar_t glyph, Task f, W hint, Color col = sub, float size = 18) {
     Box b{x - 16, y - 16, 32, 32};
-    icon(glyph, x, y, size, b.hot() ? paper : col);
+    float u = motion.over(b);
+    if (u > 0)
+        box(b, paper, 16, .095f * u);
+    icon(glyph, x, y, size + roundf(u - 2 * motion.push(b)), b.hot() ? paper : col);
     hit(b, move(f), hint);
 }
 using BMP = ComPtr<ID2D1Bitmap>;
-BMP built[7];
+BMP built[9];
 map<W, pair<BMP, ULONGLONG>> cache;
 set<W> pending;
 ComPtr<IWICBitmap> decode(IWICImagingFactory *factory, IStream *stream) {
@@ -156,8 +167,16 @@ BMP art(int n) {
         ComPtr<IStream> stream;
         stream.Attach(
             SHCreateMemStream((BYTE *)LockResource(LoadResource(nullptr, h)), SizeofResource(nullptr, h)));
-        auto bmp = decode(wic.Get(), stream.Get());
-        check(rt->CreateBitmapFromWicBitmap(bmp.Get(), &built[n]));
+        // Convert directly into the D2D resource, with no second full-resolution cache.
+        ComPtr<IWICBitmapDecoder> decoder;
+        check(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder));
+        ComPtr<IWICBitmapFrameDecode> frame;
+        check(decoder->GetFrame(0, &frame));
+        ComPtr<IWICFormatConverter> format;
+        check(wic->CreateFormatConverter(&format));
+        check(format->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr,
+                                 0, WICBitmapPaletteTypeCustom));
+        check(rt->CreateBitmapFromWicBitmap(format.Get(), &built[n]));
     }
     return built[n];
 }
@@ -165,22 +184,24 @@ void dropImages() {
     cache.clear();
     for (auto &b : built)
         b.Reset();
+    liquid = {};
     ink.Reset();
+}
+// A bitmap brush clips straight to the rounded rectangle without an intermediate layer.
+void roundedImage(const BMP &bmp, Box b, float radius, float sourceHeight) {
+    ComPtr<ID2D1BitmapBrush> brush;
+    if (FAILED(rt->CreateBitmapBrush(bmp.Get(), &brush)))
+        return;
+    float sx = b.w / bmp->GetSize().width, sy = b.h / sourceHeight;
+    brush->SetTransform(Matrix3x2F::Scale(sx, sy) * Matrix3x2F::Translation(b.x, b.y));
+    rt->FillRoundedRectangle(RoundedRect(b.rect(), radius, radius), brush.Get());
 }
 void show(BMP bmp, Box b, float radius = 0) {
     if (!bmp)
         return;
-    if (radius) {
-        ComPtr<ID2D1RoundedRectangleGeometry> geo;
-        fac->CreateRoundedRectangleGeometry(RoundedRect(b.rect(), radius, radius), &geo);
-        ComPtr<ID2D1Layer> layer;
-        rt->CreateLayer(&layer);
-        if (layer)
-            rt->PushLayer(LayerParameters(b.rect(), geo.Get()), layer.Get());
-        rt->DrawBitmap(bmp.Get(), b.rect());
-        if (layer)
-            rt->PopLayer();
-    } else
+    if (radius)
+        roundedImage(bmp, b, radius, bmp->GetSize().height);
+    else
         rt->DrawBitmap(bmp.Get(), b.rect());
 }
 void fetchArt(W key) {
@@ -204,14 +225,6 @@ void fetchArt(W key) {
                         stream.Attach(SHCreateMemStream((BYTE *)r.data.data(), (UINT)r.data.size()));
                         bmp = decode(factory.Get(), stream.Get());
                     }
-                }
-            } else if (fs::path(key).is_absolute()) {
-                ComPtr<IShellItemImageFactory> shell;
-                check(SHCreateItemFromParsingName(key.c_str(), nullptr, IID_PPV_ARGS(&shell)));
-                HBITMAP h = nullptr;
-                if (SUCCEEDED(shell->GetImage({280, 280}, SIIGBF_THUMBNAILONLY, &h))) {
-                    factory->CreateBitmapFromHBITMAP(h, nullptr, WICBitmapIgnoreAlpha, &bmp);
-                    DeleteObject(h);
                 }
             }
         } catch (...) {
@@ -241,11 +254,11 @@ void coverArt(const Item &t, Box b, float radius = 5) {
         else {
             it->second.second = GetTickCount64();
             if (it->second.first) {
-                show(it->second.first, b, t.cloud() ? 0 : radius);
+                show(it->second.first, b, radius);
                 return;
             }
         }
     }
     box(b, 0x2b2b2b, radius);
-    icon(t.id == L"list" ? 0xe8fd : 0xe8d6, b.x + b.w / 2, b.y + b.h / 2, min(56.f, b.h * .44f), 0xa9a9a9);
+    icon(0xe8d6, b.x + b.w / 2, b.y + b.h / 2, min(56.f, b.h * .44f), 0xa9a9a9);
 }

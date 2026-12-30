@@ -1,19 +1,18 @@
 #include <windows.h>
 1 ICON "app.ico"
+#ifndef UNINSTALL
 45 RCDATA "playback.html"
 40 RCDATA "../LICENSE"
 41 RCDATA "vendor/LICENSE.MIT"
 42 RCDATA "vendor/curl/COPYING"
-10 RCDATA "banner.png"
-11 RCDATA "art0.png"
-12 RCDATA "art1.png"
-13 RCDATA "art2.png"
-14 RCDATA "art3.png"
-15 RCDATA "art4.png"
+15 RCDATA "icon48.png"
 16 RCDATA "icon.png"
+17 RCDATA "crimson.png"
+18 RCDATA "drips.png"
+#endif
 1 VERSIONINFO
- FILEVERSION 0,4,0,0
- PRODUCTVERSION 0,4,0,0
+ FILEVERSION 0,6,1,0
+ PRODUCTVERSION 0,6,1,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -22,8 +21,12 @@ BEGIN
  BLOCK "040904B0"
  BEGIN
  VALUE "ProductName", "Spotiblood"
+#ifdef UNINSTALL
+ VALUE "FileDescription", "Spotiblood Uninstaller"
+#else
  VALUE "FileDescription", "Spotiblood (unofficial)"
- VALUE "FileVersion", "0.4.0"
+#endif
+ VALUE "FileVersion", "0.6.1"
  END
  END
  BLOCK "VarFileInfo"

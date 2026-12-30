@@ -14,4 +14,11 @@
 *.keychain-db
 vault
 state.json
+settings.json
 library.json
+session.bin
+audio-status.txt
+Sounds/logo.mp4
+PlaybackProfile/
+.env
+.env.local

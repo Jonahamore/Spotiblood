@@ -8,6 +8,9 @@ struct SDKSession {
     S host, bootstrap, secret;
     atomic<bool> live{true};
     atomic<int> volume{60};
+    atomic<ULONGLONG> lastContact{GetTickCount64()};
+    atomic<unsigned> syncCount{0};
+    bool soak = false;
     mutex controlLock;
     deque<S> controls;
     void enqueue(S cmd) {
@@ -64,7 +67,18 @@ S sdkHTML() {
     auto r = FindResourceW(nullptr, MAKEINTRESOURCEW(45), RT_RCDATA);
     if (!r)
         throw W(L"Не найден аудиомодуль");
-    return S((char *)LockResource(LoadResource(nullptr, r)), SizeofResource(nullptr, r));
+    S page((char *)LockResource(LoadResource(nullptr, r)), SizeofResource(nullptr, r));
+    auto logo = FindResourceW(nullptr, MAKEINTRESOURCEW(16), RT_RCDATA);
+    auto pos = page.find("SPOTIBLOOD_ICON");
+    if (logo && pos != S::npos) {
+        auto url = b64((BYTE *)LockResource(LoadResource(nullptr, logo)), SizeofResource(nullptr, logo));
+        replace(url.begin(), url.end(), '-', '+');
+        replace(url.begin(), url.end(), '_', '/');
+        while (url.size() % 4)
+            url.push_back('=');
+        page.replace(pos, 15, url);
+    }
+    return page;
 }
 S headerValue(const S &hdr, const S &name) {
     size_t pos = hdr.find("\r\n" + name + ":");
@@ -116,16 +130,21 @@ void requestSDK(const SDK &s, Socket &peer) {
     if (!s->initialized && path == "init" && key == s->bootstrap) {
         s->initialized = true;
         s->bootstrap.clear();
-        replyHttp(
-            sock, 200,
-            J{{"session", s->secret}, {"volume", s->volume.load()}, {"diagnostic", s->diagnostic}}.dump());
+        replyHttp(sock, 200,
+                  J{{"session", s->secret},
+                    {"volume", s->volume.load()},
+                    {"diagnostic", s->diagnostic},
+                    {"soak", s->soak}}
+                      .dump());
         return;
     }
     if (!s->initialized || key != s->secret || !s->live) {
         replyHttp(sock, 403, "");
         return;
     }
+    s->lastContact = GetTickCount64();
     if (path == "sync") {
+        ++s->syncCount;
         replyHttp(sock, 200, s->sync().dump());
         return;
     }
@@ -232,7 +251,7 @@ void stopBrowser() {
         s->job = nullptr;
     }
 }
-void launchBrowser(int vol, bool diagnostic = false, bool windowed = false) {
+void launchBrowser(int vol, bool diagnostic = false, bool windowed = false, bool soak = false) {
     if (engine)
         return;
     auto browser = findBrowser();
@@ -244,6 +263,7 @@ void launchBrowser(int vol, bool diagnostic = false, bool windowed = false) {
         throw W(L"Недоступна сеть Windows");
     auto s = make_shared<SDKSession>();
     s->diagnostic = diagnostic;
+    s->soak = soak;
     s->windowed = windowed;
     s->volume = vol;
     s->bootstrap = nonce();

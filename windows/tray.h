@@ -1,5 +1,5 @@
 #pragma once
-// A normal close hides only the main window. The audio worker, SDK and timer
+// A normal close hides only the main window. The SDK and timer
 // continue to use the same HWND until an explicit quit or Windows shutdown.
 constexpr UINT trayCallback = WM_APP + 17, showPlayerMessage = WM_APP + 18;
 constexpr UINT trayId = 1;

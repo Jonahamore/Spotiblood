@@ -1,10 +1,10 @@
 #include "base.h"
-#include "sound.h"
 #include "spotify.h"
 #include "webplayer.h"
 #include "app.h"
 #include "draw.h"
 #include "actions.h"
+#include "logo.h"
 #include "ui.h"
 #include <windowsx.h>
 #include "tray.h"
@@ -14,6 +14,22 @@ HBRUSH editBrush;
 HFONT editFont;
 bool changing = false, pressed = false, hoverSent = false;
 float grabOffset = 0;
+void animatePage() {
+    motion.pageChange();
+}
+// Keep native resize and snap handling. Windows owns the region after SetWindowRgn.
+void roundWindow(HWND h, int width, int height, bool maximized) {
+    static int lastWidth = -1, lastHeight = -1, lastD = -1;
+    int d = maximized ? 0 : int(40 * dpi + .5f);
+    if (width <= 0 || height <= 0 || (width == lastWidth && height == lastHeight && d == lastD))
+        return;
+    lastWidth = width;
+    lastHeight = height;
+    lastD = d;
+    HRGN region = d ? CreateRoundRectRgn(0, 0, width + 1, height + 1, d, d) : nullptr;
+    if (!SetWindowRgn(h, region, TRUE) && region)
+        DeleteObject(region);
+}
 
 ULONGLONG searchDue = 0;
 void setupInput(W value, bool focus) {
@@ -36,6 +52,7 @@ void doSearch() {
         return;
     bool active = GetFocus() == edit;
     if (page.page != Search) {
+        animatePage();
         history.push_back(page);
         future.clear();
         mode = 0;
@@ -104,16 +121,14 @@ void key(UINT k) {
         return;
     }
     if (ctrl) {
-        if (k == 'O')
-            pick(false);
         if (k == 'N')
-            createList(false);
+            createList();
         if (k == '1')
             go({Home});
         if (k == '3')
             go({Liked});
         if (k == '4')
-            go({Files});
+            go({Recent});
         if (k == VK_RIGHT)
             skip(1);
         if (k == VK_LEFT)
@@ -144,23 +159,8 @@ void key(UINT k) {
     case 'Q':
         go({Queue});
         break;
-    case 'E':
-        go({Equalizer});
-        break;
     case 'P':
         go({Now});
-        break;
-    case 'V':
-        if (page.page == Now) {
-            visual = (visual + 1) % 3;
-            refresh();
-        } else
-            go({Now});
-        break;
-    case 'L':
-        go({Now});
-        scroll = 350;
-        refresh();
         break;
     case 'R':
         repeatMode();
@@ -204,10 +204,6 @@ void drag(bool done) {
         setVol((int)round(100 * clamp((mx - volumeBox.x) / volumeBox.w, 0.f, 1.f)), done);
     if (dragging == 3)
         scroll = clamp((my - top - grabOffset) / (bottom - top - bar.h), 0.f, 1.f) * endScroll;
-    if (dragging >= 10) {
-        preset = -1;
-        gains[dragging - 10] = clamp(round((eqY + 96 - my) / 4) * .5f, -12.f, 12.f);
-    }
     refresh();
 }
 void tick() {
@@ -238,7 +234,7 @@ void tick() {
     if (playing() && !inTray && !IsIconic(wnd)) {
         static int last = -1;
         int sec = positionMs / 500;
-        if (last != sec || page.page == Now) {
+        if (last != sec) {
             refresh();
             last = sec;
         }
@@ -259,9 +255,10 @@ LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_CREATE: {
         wnd = h;
+        motion.preference();
         taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
         dpi = GetDpiForWindow(h) / 96.f;
-        editBrush = CreateSolidBrush(RGB(36, 36, 36));
+        editBrush = CreateSolidBrush(RGB(33, 24, 27));
         auto make = [h]() {
             return CreateWindowExW(0, L"EDIT", nullptr, WS_CHILD | ES_AUTOHSCROLL, 0, 0, 200, 24, h, nullptr,
                                    GetModuleHandleW(nullptr), nullptr);
@@ -273,7 +270,6 @@ LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
         SendMessageW(edit, EM_SETLIMITTEXT, 255, 0);
         SendMessageW(nameEdit, EM_SETLIMITTEXT, 120, 0);
         setFont();
-        DragAcceptFiles(h, TRUE);
         SetTimer(h, 1, 100, nullptr);
         return 0;
     }
@@ -318,7 +314,28 @@ LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
         SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER);
         return 0;
     }
+    case WM_SETTINGCHANGE:
+        motion.preference();
+        refresh();
+        break;
+    case WM_ACTIVATE:
+        if (LOWORD(w) == WA_INACTIVE)
+            logoClicks = {};
+        break;
+    case WM_RBUTTONDOWN:
+    case WM_MBUTTONDOWN:
+    case WM_NCLBUTTONDOWN:
+        logoClicks = {};
+        break;
+    case WM_SHOWWINDOW:
+        if (!w)
+            logoClicks = {};
+        if (!w)
+            motion.stop();
+        break;
     case WM_SIZE:
+        if (w == SIZE_MINIMIZED)
+            motion.stop();
         if (w != SIZE_MINIMIZED) {
             Wd = LOWORD(l) / dpi;
             Ht = HIWORD(l) / dpi;
@@ -326,6 +343,7 @@ LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
                 screen->Resize(SizeU(LOWORD(l), HIWORD(l)));
             if (edit)
                 layout();
+            roundWindow(h, LOWORD(l), HIWORD(l), w == SIZE_MAXIMIZED);
             refresh();
         }
         return 0;
@@ -351,7 +369,7 @@ LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_CTLCOLOREDIT:
         SetTextColor((HDC)w, RGB(255, 255, 255));
-        SetBkColor((HDC)w, RGB(36, 36, 36));
+        SetBkColor((HDC)w, RGB(33, 24, 27));
         return (LRESULT)editBrush;
     case WM_COMMAND:
         if ((HWND)l == edit && HIWORD(w) == EN_CHANGE && !changing) {
@@ -388,19 +406,6 @@ LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
             return TRUE;
         }
         break;
-    case WM_DROPFILES: {
-        HDROP drop = (HDROP)w;
-        UINT count = DragQueryFileW(drop, 0xffffffff, nullptr, 0);
-        vector<W> paths;
-        for (UINT i = 0; i < count; i++) {
-            wchar_t file[32768]{};
-            DragQueryFileW(drop, i, file, 32768);
-            paths.push_back(file);
-        }
-        DragFinish(drop);
-        importPaths(paths);
-        return 0;
-    }
     case WM_MOUSEWHEEL:
         if (!onName) {
             float d = GET_WHEEL_DELTA_WPARAM(w) * .77f;
@@ -412,6 +417,7 @@ LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_MOUSELEAVE:
+        motion.point({});
         mx = my = -1;
         lastMove = 0;
         refresh();
@@ -434,16 +440,26 @@ LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
         auto item = findHit(mx, my);
         lastMove = GetTickCount64();
         hoverSent = false;
+        if (m == WM_MOUSEMOVE && !dragging)
+            motion.point(item.b);
         if (m == WM_MOUSEMOVE) {
             TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, h, 0};
             TrackMouseEvent(&t);
             if (dragging)
                 drag(false);
-            refresh();
+            else if (!motion.enabled)
+                refresh();
+            else if (!motion.armed)
+                motion.play(16);
         }
         if (m == WM_LBUTTONDOWN) {
+            logoDown = !onName && logoBox.has(mx, my);
+            if (!logoDown)
+                logoClicks = {};
             if (!onName)
                 SetFocus(h);
+            if (item.click && !item.drag)
+                motion.press(item.b);
             pressed = true;
             SetCapture(h);
             dragging = item.drag;
@@ -452,13 +468,17 @@ LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
                 drag(false);
         }
         if (m == WM_LBUTTONUP && pressed) {
+            bool overLogo = !onName && logoBox.has(mx, my);
+            if (logoDown && !overLogo)
+                logoClicks = {};
+            bool validClick = !overLogo || logoDown;
             int was = dragging;
             if (was)
                 drag(true);
             pressed = false;
             dragging = 0;
             ReleaseCapture();
-            if (!was && item.click)
+            if (validClick && !was && item.click)
                 item.click();
             refresh();
         }
@@ -467,11 +487,17 @@ LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_CAPTURECHANGED:
+        if (pressed && logoDown)
+            logoClicks = {};
+        logoDown = false;
         pressed = false;
         dragging = 0;
         return 0;
     case WM_TIMER:
-        tick();
+        if (w == frameTimer)
+            motion.tick();
+        else if (w == 1)
+            tick();
         return 0;
     case WM_APP + 1: {
         unique_ptr<Task> task((Task *)l);
@@ -503,9 +529,9 @@ LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
             DestroyWindow(h);
         return 0;
     case WM_DESTROY:
+        motion.stop();
         KillTimer(h, 1);
         removeTrayIcon();
-        ++generation;
         updateTransport(h, L"", L"", L"", false);
         stopBrowser();
         stopSolo();
@@ -532,9 +558,9 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 int run(HINSTANCE inst, W args) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     check(RoInitialize(RO_INIT_SINGLETHREADED));
-    testing = args == L"--test-tray" || args == L"--test-browser" || args == L"--test-solo" ||
-              args == L"--test" || args == L"--bench" || args == L"--smoke" || args == L"--snap" ||
-              args == L"--check-network";
+    testing = args == L"--test-logo" || args == L"--soak" || args == L"--test-tray" ||
+              args == L"--test-browser" || args == L"--test-solo" || args == L"--test" || args == L"--bench" ||
+              args == L"--smoke" || args == L"--snap" || args == L"--check-network";
     if (testing) {
         useSDK = false;
         root = fs::current_path() / L"test-output";
@@ -545,6 +571,8 @@ int run(HINSTANCE inst, W args) {
         CoTaskMemFree(dest);
     }
     fs::create_directories(root);
+    error_code folderError;
+    fs::create_directories(soundFolder(), folderError);
     if (!testing) {
         static HANDLE instance = CreateMutexW(nullptr, FALSE, L"Local\\Spotiblood.SingleWindow");
         if (instance && GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -560,8 +588,6 @@ int run(HINSTANCE inst, W args) {
                 if (pid)
                     AllowSetForegroundWindow(pid);
                 PostMessageW(existing, showPlayerMessage, 0, 0);
-                if (!args.empty())
-                    MessageBoxW(existing, L"Перетащи файлы в открытое окно Spotiblood.", L"Spotiblood", MB_OK);
                 return 0;
             }
         }
@@ -596,12 +622,14 @@ int run(HINSTANCE inst, W args) {
         snapshots();
         return 0;
     }
-    if (args == L"--test-browser")
-        return testBrowser();
+    if (args == L"--test-browser" || args == L"--soak")
+        return testBrowser(args == L"--soak");
     ShowWindow(h, testing ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL);
     if (!IsWindowVisible(h))
         ShowWindow(h, SW_SHOWNOACTIVATE);
     UpdateWindow(h);
+    if (args == L"--test-logo")
+        return testLogo();
     if (args == L"--test-tray")
         return testTrayExit();
     if (args == L"--bench")
@@ -623,27 +651,6 @@ int run(HINSTANCE inst, W args) {
                 post([] { tell(L"Нажми «Войти», чтобы обновить доступ Spotify."); });
             }
         });
-    disk.push([] {
-        auto j = loadJson(root / L"library.json");
-        if (j.is_array()) {
-            List v = j.get<List>();
-            post([v = move(v)]() mutable {
-                files = move(v);
-                if (page.page == Files || page.page == Search || page.page == Artists || page.page == Albums)
-                    loadView();
-                refresh();
-            });
-        }
-    });
-    if (args.size() && !testing) {
-        int count = 0;
-        auto av = CommandLineToArgvW(GetCommandLineW(), &count);
-        vector<W> paths;
-        for (int i = 1; i < count; i++)
-            paths.emplace_back(av[i]);
-        LocalFree(av);
-        importPaths(paths);
-    }
     refresh();
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

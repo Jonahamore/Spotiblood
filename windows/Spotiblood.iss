@@ -46,6 +46,9 @@ en.UninstallAppRunningError=Exit Spotiblood from the notification area, then cli
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
+[Dirs]
+Name: "{localappdata}\Spotiblood\Sounds"; Flags: uninsneveruninstall
+
 [Files]
 Source: "{#Player}"; DestDir: "{app}"; Flags: ignoreversion
 
