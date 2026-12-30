@@ -686,7 +686,7 @@ float settings(float y) {
     }
     y += 116;
     y += 32;
-    text(L"Spotiblood для Windows   ·   0.6.1   ·   Неофициальный клиент", {L, y, C, 31}, 14, sub);
+    text(L"Spotiblood для Windows   ·   0.6.2   ·   Неофициальный клиент", {L, y, C, 31}, 14, sub);
     button({L, y + 44, 178, 36}, L"Лицензии", [] {
         Menu m;
         for (int id = 40; id <= 42; id++) {

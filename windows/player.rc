@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "resources.h"
 1 ICON "app.ico"
 #ifndef UNINSTALL
 45 RCDATA "playback.html"
@@ -9,10 +10,11 @@
 16 RCDATA "icon.png"
 17 RCDATA "crimson.png"
 18 RCDATA "drips.png"
+IDR_LOGO_SOUND RCDATA "sounds/anime-ahh.mp3"
 #endif
 1 VERSIONINFO
- FILEVERSION 0,6,1,0
- PRODUCTVERSION 0,6,1,0
+ FILEVERSION 0,6,2,0
+ PRODUCTVERSION 0,6,2,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -26,7 +28,7 @@ BEGIN
 #else
  VALUE "FileDescription", "Spotiblood (unofficial)"
 #endif
- VALUE "FileVersion", "0.6.1"
+ VALUE "FileVersion", "0.6.2"
  END
  END
  BLOCK "VarFileInfo"

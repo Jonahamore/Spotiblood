@@ -74,9 +74,9 @@ Spotiblood remembers your sign-in. If you already have a Personal app in the das
 | `Q` | Queue |
 | `P` | Now playing |
 
-### Play a custom sound from the logo
+### Play the logo sound
 
-Right-click the droplet in the upper-left corner to open `%LOCALAPPDATA%\Spotiblood\Sounds`. Put a short file named `logo.mp4` with an AAC audio track in that folder. To play it, click the droplet ten times within three seconds.
+Click the droplet in the upper-left corner ten times within three seconds to play the bundled MP3. To use your own sound, right-click the droplet and put `logo.mp3` in the folder that opens. A `logo.mp4` file with AAC audio still works when there is no `logo.mp3`.
 
 ## Uninstall
 

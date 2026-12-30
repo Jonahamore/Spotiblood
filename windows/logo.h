@@ -28,6 +28,15 @@ void openSoundFolder() {
     if (ec || INT_PTR(ShellExecuteW(wnd, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
         tell(L"Не удалось открыть папку Sounds");
 }
+fs::path customLogoSound() {
+    for (const auto *name : {L"logo.mp3", L"logo.mp4"}) {
+        auto file = soundFolder() / name;
+        error_code error;
+        if (fs::is_regular_file(file, error))
+            return file;
+    }
+    return {};
+}
 void logoClick() {
     if (!logoClicks.tap(GetTickCount64())) {
         if (page.page != Home)
@@ -36,12 +45,6 @@ void logoClick() {
     }
     if (logoBusy)
         return;
-    auto file = soundFolder() / L"logo.mp4";
-    error_code ec;
-    if (!fs::is_regular_file(file, ec)) {
-        tell(L"Положи logo.mp4 в Sounds. Правый клик по капле откроет папку.");
-        return;
-    }
     if (!vol()) {
         tell(L"Звук выключен. Увеличь громкость в Spotiblood.");
         return;
@@ -49,13 +52,13 @@ void logoClick() {
     logoFrames = 0;
     logoBusy = true;
     try {
-        thread([path = file.wstring(), level = vol()] {
+        thread([path = customLogoSound().wstring(), level = testing ? 0 : vol()] {
             auto frames = playLogoFile(path, level);
             post([frames] {
                 logoBusy = false;
                 logoFrames = frames;
                 if (!frames)
-                    tell(L"Не удалось воспроизвести logo.mp4. Проверь звук и аудиодорожку AAC.");
+                    tell(L"Не удалось воспроизвести звук логотипа. Проверь аудиовыход и формат файла.");
             });
         }).detach();
     } catch (...) {

@@ -19,6 +19,7 @@ library.json
 session.bin
 audio-status.txt
 Sounds/logo.mp4
+Sounds/logo.mp3
 PlaybackProfile/
 .env
 .env.local

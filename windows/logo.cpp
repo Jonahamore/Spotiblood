@@ -1,6 +1,9 @@
+#define UNICODE
+#define _UNICODE
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shlwapi.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
@@ -9,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <string>
+#include "resources.h"
 using Microsoft::WRL::ComPtr;
 
 namespace {
@@ -96,6 +100,28 @@ struct Locked {
     explicit Locked(IMFMediaBuffer *b) : buffer(b) { checked(buffer->Lock(&bytes, nullptr, &length)); }
     ~Locked() { buffer->Unlock(); }
 };
+ComPtr<IMFSourceReader> openBuiltInLogoSound(Runtime &mf) {
+    HMODULE app = GetModuleHandleW(nullptr);
+    HRSRC resource = FindResourceW(app, MAKEINTRESOURCEW(IDR_LOGO_SOUND), RT_RCDATA);
+    require(resource != nullptr);
+    auto size = SizeofResource(app, resource);
+    auto data = static_cast<const BYTE *>(LockResource(LoadResource(app, resource)));
+    require(data && size);
+    ComPtr<IStream> stream;
+    stream.Attach(SHCreateMemStream(data, size));
+    require(stream != nullptr);
+    ComPtr<IMFByteStream> bytes;
+    checked(mf.platform.resolve<decltype(&MFCreateMFByteStreamOnStream)>("MFCreateMFByteStreamOnStream")(
+        stream.Get(), &bytes));
+    ComPtr<IMFAttributes> properties;
+    checked(bytes.As(&properties));
+    checked(properties->SetString(MF_BYTESTREAM_CONTENT_TYPE, L"audio/mpeg"));
+    checked(properties->SetString(MF_BYTESTREAM_ORIGIN_NAME, L"anime-ahh.mp3"));
+    ComPtr<IMFSourceReader> reader;
+    checked(mf.readwrite.resolve<decltype(&MFCreateSourceReaderFromByteStream)>(
+        "MFCreateSourceReaderFromByteStream")(bytes.Get(), nullptr, &reader));
+    return reader;
+}
 } // namespace
 
 // Audio only. Run on a dedicated MTA thread. Return the actual number of stereo frames sent.
@@ -106,8 +132,11 @@ unsigned long long playLogoFile(const std::wstring &path, int volume) noexcept {
     try {
         Runtime mf;
         ComPtr<IMFSourceReader> reader;
-        checked(mf.readwrite.resolve<decltype(&MFCreateSourceReaderFromURL)>("MFCreateSourceReaderFromURL")(
-            path.c_str(), nullptr, &reader));
+        if (path.empty())
+            reader = openBuiltInLogoSound(mf);
+        else
+            checked(mf.readwrite.resolve<decltype(&MFCreateSourceReaderFromURL)>("MFCreateSourceReaderFromURL")(
+                path.c_str(), nullptr, &reader));
         constexpr DWORD audio = MF_SOURCE_READER_FIRST_AUDIO_STREAM;
         checked(reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE));
         checked(reader->SetStreamSelection(audio, TRUE));

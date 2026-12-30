@@ -285,6 +285,9 @@ int testLogo() {
     if (!checkStep(!logoBusy && logoClicks.clicks == 0, "wordmark interrupts sequence"))
         return 1;
     auto old = current.id;
+    auto overrideFile = customLogoSound();
+    log << "Source " << (overrideFile.empty() ? "built-in MP3" : utf(overrideFile.filename().wstring()))
+        << endl;
     for (int n = 0; n < 10; ++n)
         testTap(33, 29);
     if (!checkStep(logoBusy && logoClicks.clicks == 0, "tenth logo click starts one audio worker"))
@@ -300,7 +303,7 @@ int testLogo() {
     }
     log << "PCM frames " << logoFrames << endl;
     if (!checkStep(!logoBusy && logoFrames > 0 && old == current.id && !engine && !remote,
-                   "played MP4 audio to completion without Spotify"))
+                   "decoded logo audio and completed muted output without Spotify"))
         return 1;
     return 0;
 }
@@ -340,12 +343,6 @@ int smoke() {
     for (int n = 0; n < 9; ++n)
         taps.tap(1000 + n * 370);
     test(!taps.tap(4330) && taps.clicks == 1, "logo series limited to three seconds");
-    if (!fs::exists(soundFolder() / L"logo.mp4")) {
-        for (int n = 0; n < 10; ++n)
-            testTap(33, 29);
-        test(!logoBusy && note.find(L"logo.mp4") != W::npos, "missing logo sound gives folder guidance");
-        note.clear();
-    }
     test(!(GetWindowLongPtrW(wnd, GWL_EXSTYLE) & WS_EX_ACCEPTFILES), "no file drop target");
     HRGN outline = CreateRectRgn(0, 0, 0, 0);
     test(GetWindowRgn(wnd, outline) != ERROR && !PtInRegion(outline, 0, 0) && PtInRegion(outline, 40, 40),
