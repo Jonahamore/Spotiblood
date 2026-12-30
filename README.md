@@ -98,6 +98,8 @@ The build creates `out\Spotiblood.exe` in the repository root. To build the inst
 
 ## License and credits
 
+The Windows project is maintained by [Jonahamore](https://github.com/Jonahamore).
+
 Spotiblood is a fork of Bloodify, a macOS player by awesamarth. The repository includes the original macOS source and documentation. [Bloodify](https://github.com/awesamarth/bloodify) · [macOS documentation](BLOODIFY.md)
 
 Spotiblood is an independent project released under the MIT License. [License](LICENSE) · [Third-party notices](NOTICE)
