@@ -1,6 +1,6 @@
 # Spotiblood
 
-An unofficial Spotify player for Windows. Search for music, open your Liked Songs and playlists, and listen right on your PC. When you close the window, the music keeps playing and Spotiblood stays in the system tray next to the clock.
+Spotiblood is a Windows fork of Bloodify, an unofficial Spotify player, built for fast startup, responsive controls, and low memory use.
 
 [Download the installer](https://github.com/Jonahamore/Spotiblood/releases/latest/download/Spotiblood-Setup.exe) · [Sign in to Spotify](#sign-in-to-spotify) · [Features](#features) · [Build from source](#build-from-source)
 
