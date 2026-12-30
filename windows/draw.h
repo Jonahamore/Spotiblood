@@ -231,8 +231,10 @@ void fetchArt(W key) {
         }
         post([key, bmp] {
             pending.erase(key);
+            if (!rt)
+                return;
             BMP pic;
-            if (rt && bmp)
+            if (bmp)
                 rt->CreateBitmapFromWicBitmap(bmp.Get(), &pic);
             if (cache.size() >= 54) {
                 auto it = min_element(cache.begin(), cache.end(),

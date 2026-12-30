@@ -90,7 +90,7 @@ struct Response {
 #include "transport.h"
 Response request(W host, W path, W method = L"GET", S body = {}, S token = {}, bool form = false) {
     static HINTERNET session =
-        WinHttpOpen(L"Spotiblood-Windows/0.5.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+        WinHttpOpen(L"Spotiblood-Windows/0.7.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
     Internet c{WinHttpConnect(session, host.c_str(), 443, 0)};
     Internet r{WinHttpOpenRequest(c.h, method.c_str(), path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                   WINHTTP_DEFAULT_ACCEPT_TYPES,
@@ -406,8 +406,9 @@ void startSolo(bool setup) {
     PROCESS_INFORMATION pi{};
     W cmd = L"\"" + soloPath + L"\" " +
             (setup ? W(L"setup-api-key")
-                   : W(L"--device-name \"Spotiblood\" --integrator-name Spotiblood --ws 127.0.0.1:0 "
-                       L"--cache-size 500"));
+                   : W(L"--device-name \"") + soloName +
+                         L"\" --integrator-name Spotiblood --ws 127.0.0.1:0 "
+                         L"--cache-size 500");
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
     info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;

@@ -2,15 +2,21 @@
 
 Spotiblood is a Windows fork of Bloodify, an unofficial Spotify player, built for fast startup, responsive controls, and low memory use.
 
-[Download the installer](https://github.com/Jonahamore/Spotiblood/releases/latest/download/Spotiblood-Setup.exe) · [Sign in to Spotify](#sign-in-to-spotify) · [Features](#features) · [Build from source](#build-from-source)
+[Download the installer](https://github.com/Jonahamore/Spotiblood/releases/latest/download/Spotiblood-Setup.exe) · [Sign in to Spotify](#sign-in-to-spotify) · [Set up audio](#play-without-a-browser) · [Features](#features) · [Build from source](#build-from-source)
 
 ![The Spotiblood home screen with its burgundy theme](windows/preview.png)
+
+## What's new in 0.7.0
+
+Spotiblood now uses **Spotify Soloist** by default. After [pairing your PC](#play-without-a-browser), you can close your browser and the Spotify app. Spotiblood also frees memory used by the window and album covers when you send it to the system tray.
+
+[Release notes and memory measurements](https://github.com/Jonahamore/Spotiblood/releases/tag/v0.7.0)
 
 ## What you need
 
 - **Windows 10 (version 1809 or later) or Windows 11, 64-bit.**
 - **Spotify Premium.** Use the same account you normally use for Spotify.
-- **Google Chrome or Microsoft Edge.** Spotiblood plays audio through the browser in the background. The Spotify desktop app is optional.
+- **[Spotify Soloist for Windows x86_64](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates)** for playback without a browser. You need the Spotify app on a computer or phone for the initial pairing.
 
 ## Install
 
@@ -18,7 +24,7 @@ Spotiblood is a Windows fork of Bloodify, an unofficial Spotify player, built fo
 2. Open the downloaded file, click **Install**, and wait for setup to finish. The installer adds Spotiblood to the Start menu.
 3. Open Spotiblood from the Start menu or leave the launch option checked at the end of setup.
 
-Windows may show a publisher warning because the installer is unsigned. To update, right-click the Spotiblood icon next to the clock, choose **Exit** (`Выход`), and run the new installer over your existing copy.
+Windows may show a publisher warning because the installer is unsigned. To update, close the Spotiblood window with **X**. If the player keeps running, look for the droplet next to the clock or under **Show hidden icons**. Right-click it, choose **Exit** (`Выход`), then run the new installer over your existing copy.
 
 <a name="как-войти-в-spotify"></a>
 
@@ -35,7 +41,7 @@ The first time you use Spotiblood, set up a personal connection in Spotify's dev
    ```
 
 4. Open **Settings** for the app you just created in the Spotify dashboard. Copy the 32-character **Client ID**, then return to Spotiblood and paste it into the field below the address.
-5. Click **Sign in with Spotify** (`Войти через Spotify`) and approve access in your browser. Enter your password on Spotify's website. Once your library appears in Spotiblood, find a song and press **Play**.
+5. Click **Sign in with Spotify** (`Войти через Spotify`) and approve access in your browser. Enter your password on Spotify's website. Once your library appears, follow the audio setup below.
 
 Spotiblood remembers your sign-in. If you already have a Personal app in the dashboard, you can use it for Spotiblood. Open its settings, add the same address under **Redirect URIs**, and copy its **Client ID**. [Spotify Personal access](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers)
 
@@ -46,13 +52,25 @@ Spotiblood remembers your sign-in. If you already have a Personal app in the das
 
 </details>
 
+### Play without a browser
+
+Spotiblood 0.7 uses [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist) by default. A browser handles sign-in and setup. You can close it while you listen.
+
+1. [Download Soloist for Windows x86_64](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates). Extract the ZIP to a folder you plan to keep. Spotify distributes this component separately.
+2. Open **Settings** (`Настройки`) → **Sound on this PC** (`Звук на этом ПК`) → **Without a browser** (`Без браузера`). Click **Select soloist.exe** (`Выбрать soloist.exe`) and select the extracted file. Skip this step if Spotiblood already found it.
+3. [Generate your own Soloist key](https://developer.spotify.com/dashboard/soloist). Click **Enter key** (`Ввести ключ`), paste it into the Soloist window and press Enter. The key stays hidden as you paste. If you saved one before, click **Start Soloist** (`Запустить Soloist`).
+4. In the Spotify desktop or mobile app on the same network, select **Spotiblood PC** in the devices menu. Use the same Spotify account. After pairing you can quit Spotify and play tracks in Spotiblood.
+
+Upgrading from 0.6 keeps your library sign-in. If you used browser playback, Spotiblood now selects Soloist by default. To keep using Chrome or Edge without a Soloist key, choose **Via browser** (`Через браузер`) under **Settings → Sound on this PC**.
+
 ### Troubleshoot sign-in and sound
 
 | What you see | What to do |
 | --- | --- |
 | The browser shows `Invalid redirect URI` | Make sure the address under **Redirect URIs** matches step 3 exactly, then save it in the Spotify dashboard. |
 | Spotify rejects the sign-in | Check that you signed in to the Premium account you used to create the app and copied its **Client ID**. |
-| Your library loads but you hear no sound | Go to **Settings** (`Настройки`) → **Sound on this PC** (`Звук на этом ПК`) → **Launch with a window** (`Запуск с окном`). If the browser shows an **Enable sound** button (`Включить звук`), click it. |
+| Your library loads but you hear no sound | Check the status under **Settings → Sound on this PC**. If prompted, [pair Spotiblood PC](https://developer.spotify.com/personal/documentation/soloist/concepts/authentication) again. |
+| Soloist reports an expired build | [Get a fresh Windows archive](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates), extract it and use **Change file** (`Сменить файл`). Spotify limits each build to 90 days. |
 
 ## Features
 
@@ -84,7 +102,7 @@ Quit Spotiblood using **Exit** (`Выход`) in the system tray. Open **Windows
 
 ## Build from source
 
-The interface is written in C++20 with Win32 and Direct2D. Playback uses the Spotify Web Playback SDK.
+The interface is written in C++20 with Win32 and Direct2D. Playback uses the signed Spotify Soloist executable with a loopback WebSocket for controls. The Spotify Web Playback SDK remains available as an optional mode.
 
 Install Visual Studio Build Tools with **Desktop development with C++** and the **Windows SDK**. Run these commands in PowerShell from the repository root.
 

@@ -36,8 +36,9 @@ fs::path soloData() {
 }
 enum class SoloState { Off, Key, Starting, Pair, Ready, Failed };
 SoloState soloState = SoloState::Off;
-W soloStatus = L"Один раз подключи плеер, чтобы слушать без приложения Spotify.";
-bool preferPC = false, soloBusy = false, showSetup = false;
+W soloStatus = L"Для воспроизведения без браузера подключи Spotify Soloist.";
+constexpr auto soloName = L"Spotiblood PC";
+bool preferPC = true, soloBusy = false, showSetup = false;
 ULONGLONG soloProbeAt = 0, soloStarted = 0;
 atomic<unsigned> soloEpoch = 0;
 void soloMessage(SoloState state, W s) {
@@ -75,7 +76,7 @@ class SoloSocket {
     SoloSocket() {
         int port = atoi(readFile(soloData() / L"ws.port").c_str());
         require(port > 0 && port <= 65535);
-        http.h = WinHttpOpen(L"Spotiblood/0.2", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
+        http.h = WinHttpOpen(L"Spotiblood/0.7.0", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
         require(http.h != nullptr);
         WinHttpSetTimeouts(http.h, 1000, 1200, 2000, 2500);
         connection.h = WinHttpConnect(http.h, L"127.0.0.1", (INTERNET_PORT)port, 0);
@@ -88,7 +89,7 @@ class SoloSocket {
         socketHandle.h = WinHttpWebSocketCompleteUpgrade(requestHandle.h, 0);
         require(socketHandle.h != nullptr);
         auto j = receiveJson();
-        require(str(j, "type") == "auth_state" && str(j, "device_name") == "Spotiblood");
+        require(str(j, "type") == "auth_state" && field(j, "device_name") == soloName);
         logged = j.value("logged_in", false);
         active = j.value("is_active", false);
     }
@@ -96,9 +97,15 @@ class SoloSocket {
         if (socketHandle.h)
             WinHttpWebSocketShutdown(socketHandle.h, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
     }
+    J snapshot() {
+        require(logged);
+        auto j = receiveJson();
+        require(str(j, "type") == "playback_state");
+        return j;
+    }
     void sendCommand(S name, J payload = J::object()) {
         if (!logged)
-            throw W(L"Один раз выбери Spotiblood в Spotify на телефоне");
+            throw W(L"Выбери «Spotiblood PC» в приложении Spotify на ПК или телефоне");
         payload["type"] = "command";
         payload["command"] = name;
         S msg = payload.dump();
@@ -118,7 +125,7 @@ class SoloSocket {
 W pcDevice(const J &response) {
     W id;
     for (const auto &d : get(response, "devices")) {
-        if (str(d, "name") != "Spotiblood" || str(d, "id").empty() || d.value("is_restricted", false))
+        if (field(d, "name") != soloName || str(d, "id").empty() || d.value("is_restricted", false))
             continue;
         if (d.value("is_active", false))
             return field(d, "id");

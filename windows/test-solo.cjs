@@ -13,8 +13,8 @@ const send=(s,obj)=>{
 server.on('upgrade',(req,s)=>{
  const accept=crypto.createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
  s.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: '+accept+'\r\n\r\n')
- send(s,{type:'auth_state',device_name:'Spotiblood',is_active:false,logged_in:true})
- send(s,{type:'playback_state',status:'idle'})
+ send(s,{type:'auth_state',device_name:'Spotiblood PC',is_active:false,logged_in:true})
+ send(s,{type:'playback_state',status:'paused',is_active:true,position:{position_ms:4300}})
  let buf=Buffer.alloc(0)
  s.on('error',()=>{})
  s.on('data',chunk=>{

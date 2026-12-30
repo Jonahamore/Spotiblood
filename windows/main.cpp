@@ -328,10 +328,15 @@ LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
         logoClicks = {};
         break;
     case WM_SHOWWINDOW:
-        if (!w)
+        if (!w) {
             logoClicks = {};
-        if (!w)
             motion.stop();
+            if (inTray) {
+                dropImages();
+                screen.Reset();
+                rt = nullptr;
+            }
+        }
         break;
     case WM_SIZE:
         if (w == SIZE_MINIMIZED)
@@ -562,7 +567,7 @@ int run(HINSTANCE inst, W args) {
               args == L"--test-browser" || args == L"--test-solo" || args == L"--test" || args == L"--bench" ||
               args == L"--smoke" || args == L"--snap" || args == L"--check-network";
     if (testing) {
-        useSDK = false;
+        useSDK = preferPC = false;
         root = fs::current_path() / L"test-output";
     } else {
         PWSTR dest = nullptr;

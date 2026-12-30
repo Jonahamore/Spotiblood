@@ -86,13 +86,10 @@ void useBrowser() {
     preferPC = false;
     useSDK = true;
     showSetup = false;
-    advancedAudio = false;
     save();
     refresh();
 }
 void loginClick() {
-    if (!useSDK && !online)
-        useBrowser();
     go({Login});
     if (simpleLogin() && !waiting)
         signIn();

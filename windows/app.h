@@ -35,7 +35,7 @@ void cancelMix() {
     ++mixTicket;
     mixBusy = false;
 }
-bool useSDK = true, streamPermission = false, advancedAudio = false, configureId = false;
+bool useSDK = false, streamPermission = false, configureId = false;
 bool hasClient() {
     return clientId.size() == 32 &&
            all_of(clientId.begin(), clientId.end(), [](wchar_t c) { return iswxdigit(c); });
@@ -59,9 +59,17 @@ void animatePage();
 void go(Place p, bool record = true);
 void setupInput(W text, bool focus);
 void save() {
-    J data = {
-        {"client", utf(clientId)}, {"solo", utf(soloPath)},     {"sdk", useSDK},  {"closeToTray", closeToTray},
-        {"smartMix", smartMix},    {"mixStyle", utf(mixStyle)}, {"pc", preferPC}, {"auto", autoSolo}};
+    J data = {{"client", utf(clientId)},
+              {"solo", utf(soloPath)},
+              {"sdk", useSDK},
+              {"audioMode", useSDK     ? "browser"
+                            : preferPC ? "soloist"
+                                       : "connect"},
+              {"closeToTray", closeToTray},
+              {"smartMix", smartMix},
+              {"mixStyle", utf(mixStyle)},
+              {"pc", preferPC},
+              {"auto", autoSolo}};
     writeFile(root / L"settings.json", data.dump(-1, ' ', false, J::error_handler_t::replace));
 }
 void restore() {
@@ -75,15 +83,19 @@ void restore() {
         closeToTray = j.value("closeToTray", true);
         smartMix = j.value("smartMix", true);
         mixStyle = field(j, "mixStyle");
-        autoSolo = j.value("auto", false);
-        useSDK = j.value("sdk", !testing);
-        preferPC = !useSDK && j.value("pc", autoSolo);
-        if (useSDK)
-            autoSolo = false;
+        // Older builds enabled the browser implicitly. Only a new, explicit
+        // selection can start it, including after a login or an SDK failure.
+        auto mode = str(j, "audioMode");
+        useSDK = mode == "browser";
+        preferPC = !useSDK && mode != "connect";
+        if (mode.empty() && get(j, "sdk") == false && get(j, "pc") == false)
+            preferPC = false; // Respect an existing external Connect device selection.
+        autoSolo = preferPC && j.value("auto", false);
     } catch (...) {
         tell(L"Часть настроек не удалось прочитать");
     }
 }
+void selectOutput(bool pc);
 void pickSoloist() {
     ComPtr<IFileOpenDialog> dlg;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))))
@@ -108,11 +120,10 @@ void pickSoloist() {
         tell(L"У файла нет проверенной подписи Spotify AB");
         return;
     }
-    stopBrowser();
-    useSDK = false;
+    selectOutput(true);
     stopSolo();
     soloPath = path;
-    preferPC = true;
+    showSetup = false;
     soloStatus = L"Плеер найден. Введи ключ или запусти с сохранённым ключом.";
     autoSolo = false;
     save();
@@ -174,7 +185,7 @@ void poll() {
                 nextPoll = GetTickCount64() + 16000;
                 return;
             }
-            if (preferPC && (str(d, "name") != "Spotiblood" || (!chosen.empty() && field(d, "id") != chosen))) {
+            if (preferPC && (field(d, "name") != soloName || (!chosen.empty() && field(d, "id") != chosen))) {
                 if (remote)
                     running = false;
                 nextPoll = GetTickCount64() + 15000;
@@ -336,10 +347,8 @@ void logout() {
     if (soloProcess)
         stopSolo();
     autoSolo = false;
-    selectOutput(false);
-    useSDK = true;
+    selectOutput(true);
     streamPermission = false;
-    advancedAudio = false;
     configureId = false;
     save();
     ++account;
@@ -575,9 +584,13 @@ void playRows(const List &v, int i) {
         return;
     }
     if (preferPC && !soloProcess) {
-        go({Settings});
-        tell(L"Подключи звук на этом ПК или выбери другое устройство");
-        return;
+        if (!soloPath.empty())
+            runOnPC(false);
+        if (!soloProcess) {
+            go({Settings});
+            tell(soloPath.empty() ? L"Выбери Spotify Soloist в настройках звука" : soloStatus);
+            return;
+        }
     }
     if (smartMix && &v == &rows && page.page == Search && t.id.starts_with(L"spotify:track:") &&
         !t.by.empty()) {
@@ -608,6 +621,13 @@ void toggle() {
     if (mixBusy) {
         cancelMix();
         tell(L"Подбор отменён");
+        return;
+    }
+    if (preferPC && hasDelayedPlay) {
+        hasDelayedPlay = false;
+        delayedPlay = {};
+        running = false;
+        tell(L"Запуск трека отменён");
         return;
     }
     if (useSDK && sdkWaiting) {

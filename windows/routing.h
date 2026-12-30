@@ -1,5 +1,5 @@
 #pragma once
-// Soloist playback is opt-in and stays pinned. Never fall back to the last active
+// Soloist is the default local output. Never fall back to the last active
 // Connect device if the local engine is missing, unpaired or still starting.
 Worker &soloWorker = *new Worker;
 J delayedPlay;
@@ -12,6 +12,7 @@ void selectOutput(bool pc) {
     shutdownSDK();
     useSDK = false;
     preferPC = pc;
+    showSetup = false;
     chosen.clear();
     device.clear();
     hasDelayedPlay = false;
@@ -32,25 +33,43 @@ void runOnPC(bool setup) {
     save();
 }
 void discoverSolo() {
-    if (useSDK) {
-        preferPC = false;
-        autoSolo = false;
-        showSetup = false;
+    auto installed = root / L"Soloist" / L"soloist.exe";
+    error_code ec;
+    if (!fs::is_regular_file(soloPath, ec))
+        soloPath = fs::is_regular_file(installed, ec) ? installed.wstring() : W{};
+    if (!preferPC || soloProcess)
+        return;
+    if (!soloPath.empty()) {
+        soloStatus = L"Soloist запустится при первом треке. Для первой настройки нужен ключ.";
+        if (autoSolo)
+            startSolo(false);
+    }
+    showSetup = soloPath.empty() || (autoSolo && !soloProcess);
+}
+// The local snapshot is authoritative for the audio clock. Web API polling
+// supplies album art and metadata, and may still describe a previous device.
+void soloClock(const J &snapshot) {
+    if (!preferPC || !remote || hasDelayedPlay || !snapshot.is_object())
+        return;
+    auto uri = field(get(snapshot, "item"), "uri");
+    bool active = get(snapshot, "is_active") == true;
+    bool wasRunning = running;
+    if (!active || (!uri.empty() && current.id != uri)) {
+        running = false;
+        if (active && nextPoll <= GetTickCount64() + 60000)
+            nextPoll = 0;
+        if (wasRunning)
+            refresh();
         return;
     }
-    auto installed = root / L"Soloist" / L"soloist.exe";
-    if (soloPath.empty() && fs::is_regular_file(installed)) {
-        soloPath = installed.wstring();
-        preferPC = true;
-        showSetup = true;
+    auto &pos = get(snapshot, "position");
+    if (get(pos, "position_ms").is_number() && !uri.empty()) {
+        positionMs = max(0, num(pos, "position_ms"));
+        lastTick = GetTickCount64();
     }
-    if (preferPC && !autoSolo)
-        showSetup = true;
-    if (autoSolo && !soloPath.empty()) {
-        startSolo(false);
-        if (!soloProcess)
-            showSetup = true;
-    }
+    running = !uri.empty() && str(snapshot, "status") == "playing";
+    if (running != wasRunning || !running)
+        refresh();
 }
 void soloTick(ULONGLONG now) {
     if (!soloProcess)
@@ -74,6 +93,11 @@ void soloTick(ULONGLONG now) {
         else
             soloMessage(SoloState::Failed, setup ? L"Ключ не сохранён. Повтори ввод в окне Soloist."
                                                  : L"Плеер остановлен. Проверь ключ Soloist и повтори запуск.");
+        if (preferPC && online) {
+            showSetup = false;
+            if (page.page != Settings)
+                go({Settings});
+        }
         tell(soloStatus);
         save();
         return;
@@ -82,20 +106,26 @@ void soloTick(ULONGLONG now) {
         return;
     soloBusy = true;
     unsigned rev = soloEpoch.load();
-    soloWorker.push([rev] {
+    unsigned serial = playSerial;
+    soloWorker.push([rev, serial] {
+        J snapshot;
         int state = -1;
         try {
             SoloSocket ws;
+            if (ws.logged)
+                snapshot = ws.snapshot();
             state = ws.logged ? 1 : 0;
         } catch (...) {
         }
-        post([state, rev] {
+        post([state, rev, serial, snapshot = move(snapshot)] {
             if (rev != soloEpoch)
                 return;
             soloBusy = false;
             auto now = GetTickCount64();
-            soloProbeAt = now + (state == 1 ? 45000 : state == 0 ? 2700 : 1500);
+            soloProbeAt = now + (state == 1 ? (preferPC && remote ? 3000 : 20000) : 1500);
             if (state == 1) {
+                if (serial == playSerial)
+                    soloClock(snapshot);
                 if (soloState != SoloState::Ready) {
                     soloMessage(SoloState::Ready, L"Плеер подключён. Приложение Spotify можно закрыть.");
                     if (preferPC) {
@@ -110,10 +140,19 @@ void soloTick(ULONGLONG now) {
                     }
                 }
             } else if (state == 0) {
-                if (soloState != SoloState::Pair)
+                if (soloState == SoloState::Starting && now - soloStarted < 5500)
+                    return; // Give the saved Connect session time to restore.
+                if (preferPC)
+                    running = false;
+                if (soloState != SoloState::Pair) {
                     soloMessage(SoloState::Pair,
-                                L"В Spotify на телефоне выбери устройство Spotiblood. Нужна одна сеть Wi-Fi.");
+                                L"Открой Spotify на ПК или телефоне и выбери «Spotiblood PC» в устройствах.");
+                    if (preferPC && page.page != Settings)
+                        go({Settings});
+                }
             } else if (now - soloStarted > 15000) {
+                if (preferPC)
+                    running = false;
                 soloMessage(SoloState::Failed, L"Нет связи с плеером. Перезапусти Soloist.");
             }
         });
@@ -125,6 +164,9 @@ void pcCommand(S action, J body) {
             (soloState == SoloState::Starting || soloState == SoloState::Pair)) {
             delayedPlay = move(body);
             hasDelayedPlay = true;
+            running = false;
+            if (soloState == SoloState::Starting)
+                return;
         } else if (action == "pause") {
             hasDelayedPlay = false;
             return;
@@ -135,6 +177,10 @@ void pcCommand(S action, J body) {
             go({Settings});
         tell(soloProcess ? soloStatus : L"Подключи звук на этом ПК в настройках");
         return;
+    }
+    if (action == "play" && !body.is_null()) {
+        ++playSerial;
+        nextPoll = GetTickCount64() + 5000;
     }
     const unsigned rev = soloEpoch.load(), serial = playSerial;
     const W id = chosen;
@@ -150,14 +196,22 @@ void pcCommand(S action, J body) {
         try {
             SoloSocket ws;
             if (!ws.logged)
-                throw W(L"Сначала выбери Spotiblood на телефоне");
+                throw W(L"Выбери «Spotiblood PC» в устройствах Spotify");
             W target = id;
             if (action == "play" && !body.is_null()) {
                 if (!ws.active)
                     ws.sendCommand("activate");
                 if (target.empty()) {
                     try {
-                        target = pcDevice(spotify.api("me/player/devices"));
+                        // Activation can precede the device listing by a few hundred ms.
+                        for (int attempt = 0; attempt < 3 && rev == soloEpoch && serial == playSerial;
+                             ++attempt) {
+                            if (attempt)
+                                Sleep(350);
+                            target = pcDevice(spotify.api("me/player/devices"));
+                            if (!target.empty())
+                                break;
+                        }
                     } catch (...) {
                         target.clear();
                     }
@@ -186,7 +240,8 @@ void pcCommand(S action, J body) {
                 if (rev != soloEpoch || serial != playSerial || !preferPC)
                     return;
                 chosen = target;
-                device = L"Spotiblood";
+                device = soloName;
+                soloProbeAt = GetTickCount64() + 1200;
                 nextPoll = GetTickCount64() + 900;
                 refresh();
             });

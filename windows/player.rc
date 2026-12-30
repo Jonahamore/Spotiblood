@@ -13,8 +13,8 @@
 IDR_LOGO_SOUND RCDATA "sounds/anime-ahh.mp3"
 #endif
 1 VERSIONINFO
- FILEVERSION 0,6,2,0
- PRODUCTVERSION 0,6,2,0
+ FILEVERSION 0,7,0,0
+ PRODUCTVERSION 0,7,0,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -28,7 +28,7 @@ BEGIN
 #else
  VALUE "FileDescription", "Spotiblood (unofficial)"
 #endif
- VALUE "FileVersion", "0.6.2"
+ VALUE "FileVersion", "0.7.0"
  END
  END
  BLOCK "VarFileInfo"

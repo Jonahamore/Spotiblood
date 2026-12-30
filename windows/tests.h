@@ -128,6 +128,9 @@ int tests(W args) {
     if (args == L"--test-solo") {
         SoloSocket ws;
         test(ws.logged && !ws.active, "read local Soloist status");
+        auto state = ws.snapshot();
+        test(num(get(state, "position"), "position_ms") == 4300 && str(state, "status") == "paused",
+             "read Soloist playback snapshot before command response");
         ws.sendCommand("activate");
         singlePlay(ws, J{{"uris", J::array({"spotify:track:test"})}});
         soloControl(ws, "pause");
@@ -146,11 +149,13 @@ int tests(W args) {
     }
     test(
         pcDevice(J::parse(
-            R"({"devices":[{"name":"Phone","id":"phone","is_active":true},{"name":"Spotiblood","id":"pc","is_active":false}]})")) ==
+            R"({"devices":[{"name":"Phone","id":"phone","is_active":true},{"name":"Spotiblood PC","id":"pc","is_active":false}]})")) ==
             L"pc",
         "PC beats active phone");
     test(pcDevice(J::parse(R"({"devices":[{"name":"Phone","id":"phone"}]})")).empty(),
          "do not fall back to phone");
+    test(pcDevice(J::parse(R"({"devices":[{"name":"Spotiblood","id":"browser","is_active":true}]})")).empty(),
+         "never mistake the former browser for the native device");
     test(firstUri(J::parse(R"({"offset":{"uri":"spotify:track:selected"}})")) == "spotify:track:selected",
          "playlist fallback plays selected row");
     test(playbackPath("play", L"pc") == "me/player/play?device_id=pc", "explicit local device target");
@@ -360,9 +365,31 @@ int smoke() {
     createList();
     test(motion.armed, "navigation starts animation timer");
     test(page.page == Login && !onName, "creating a Spotify playlist requires sign-in");
+    writeFile(root / L"settings.json", R"({"sdk":true,"pc":false,"auto":false})");
+    restore();
+    loginClick();
+    test(preferPC && !useSDK && !engine, "old default migrates to Soloist and login keeps native output");
+    soloState = SoloState::Starting;
+    soloProcess = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    auto pendingTrack = J{{"uris", J::array({"spotify:track:pending"})}};
+    command("play", L"PUT", pendingTrack);
+    test(hasDelayedPlay && delayedPlay == pendingTrack && !engine && page.page == Login,
+         "cold start preserves the queue and does not launch a browser or open settings");
+    toggle();
+    test(!hasDelayedPlay && !running, "second play click cancels the pending native track");
+    stopSolo();
+    writeFile(root / L"settings.json", R"({"sdk":false,"pc":false})");
+    restore();
+    test(!preferPC && !useSDK, "existing external Connect output is preserved");
+    useBrowser();
+    useSDK = false;
+    restore();
+    test(useSDK && !preferPC, "explicit browser choice is remembered");
+    selectOutput(false);
     go({Home});
     SendMessageW(wnd, WM_CLOSE, 0, 0);
     test(!motion.armed, "hide stops animation timer");
+    test(!rt && !screen && cache.empty(), "tray releases render surface and album art");
     test(inTray && IsWindow(wnd) && !IsWindowVisible(wnd), "close to Windows tray");
     if (inTray) {
         SendMessageW(wnd, taskbarCreated, 0, 0);
@@ -445,7 +472,7 @@ int smoke() {
                 R"({"device":{"name":"Phone","id":"phone"},"is_playing":true,"item":{"uri":"spotify:track:2"}})");
         if (path == "me/player/devices")
             return J::parse(
-                R"({"devices":[{"name":"Spotiblood","id":"test","type":"Computer","is_active":true}]})");
+                R"({"devices":[{"name":"Spotiblood PC","id":"test","type":"Computer","is_active":true}]})");
         if (path == "me/player/play?device_id=sdk-device" && verb == L"PUT" &&
             data.at("uris").at(0) == "spotify:track:1") {
             sdkPlayed = true;
@@ -485,6 +512,19 @@ int smoke() {
     preferPC = false;
     restore();
     test(preferPC, "restore PC preference");
+    remote = true;
+    current = demo;
+    auto snapshot = J::parse(
+        R"({"is_active":true,"item":{"uri":"spotify:track:demo"},"status":"playing","position":{"position_ms":4500}})");
+    soloClock(snapshot);
+    test(running && positionMs == 4500 && !engine, "Soloist drives progress without browser");
+    snapshot["status"] = "buffering";
+    soloClock(snapshot);
+    test(!running, "buffering suspends local progress");
+    snapshot["status"] = "playing";
+    snapshot["is_active"] = false;
+    soloClock(snapshot);
+    test(!running, "inactive native player stays stopped");
     selectOutput(false);
     useSDK = streamPermission = true;
     engine = make_shared<SDKSession>();
