@@ -1,4 +1,4 @@
-# Spotiblood
+# Spotiblood 🩸
 
 Spotiblood is a Windows fork of Bloodify, an unofficial Spotify player, built for fast startup, responsive controls, and low memory use.
 
